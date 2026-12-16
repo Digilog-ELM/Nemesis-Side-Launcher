@@ -32,7 +32,7 @@ echo "ok  version=$VERSION versionCode=$vc"
 
 # Enforce zero vehicle-specific legacy strings in source
 LEFT="$(grep -rIin 'm''q4' --exclude-dir=build --exclude-dir=dist --exclude-dir=keys --exclude-dir=.git . \
-  | grep -v "scripts/build_linux.sh" | grep -v "scripts/build.ps1" || true)"
+  | grep -v "scripts/build_linux.sh" | grep -v "scripts/build.ps1" | grep -vF '!hmgapi.mq4-side-widget' || true)"
 [ -z "$LEFT" ] || { echo "Forbidden legacy string found:"; echo "$LEFT"; exit 1; }
 echo "ok  clean naming check passed (0 hits)"
 

@@ -42,10 +42,11 @@ Or on Windows PowerShell:
 | 파일 | 용도 |
 |---|---|
 | `SideLauncher-0.9.1-nemesis-usb.zip` | 설치용 USB |
+| `SideLauncher-0.9.1-nemesis-package.zip` | NEMESIS 패키지 스토어 등록용 (USB에 풀지 않음) |
 | `SideLauncher-0.9.1-recovery-usb.zip` | 비상 제거용 USB |
 
-각 zip의 압축을 풀어 USB 최상위(루트)에 넣습니다. 자세한 방법은 zip 안의 `README_KO.txt`를 참고하세요.
-두 zip은 같은 USB에 함께 넣지 마세요. `NEMESIS.data` 파일 이름이 겹칩니다.
+USB용 zip 2개는 압축을 풀어 USB 최상위(루트)에 넣습니다. 자세한 방법은 zip 안의 `README_KO.txt`를 참고하세요.
+이 두 zip은 같은 USB에 함께 넣지 마세요. `NEMESIS.data` 파일 이름이 겹칩니다.
 
 ## 업로드 기록
 
@@ -55,8 +56,10 @@ Or on Windows PowerShell:
 - 1P 속도/RPM 게이지(4종 디자인), 2P 배터리/연료 게이지·주행모드, 3P 차량 제어 숏컷 11종
 - 한국어/영어 자동 전환
 - 원본 소스와 설치 파일 업로드
+- 스토어 등록용 패키지 추가: 스토어 설명을 영어로 변경, 예전 사이드런처와 동시 설치 차단 (앱 자체는 동일)
 
 | 파일 | 크기 | SHA-256 |
 |---|---|---|
-| `SideLauncher-0.9.1-nemesis-usb.zip` | 109,140 B | `e6c5d1e6ab47707aebf7f6ffde7bd423a800fd839a7132615fcedd0a78c3ee22` |
+| `SideLauncher-0.9.1-nemesis-package.zip` | 107,218 B | `2b4793ab721342a743f7df940a12faa51fd2816e9e558683e21981cd46617e6c` |
+| `SideLauncher-0.9.1-nemesis-usb.zip` | 109,148 B | `592849ada98e2f53370641e613b86d50cfb6af57141cab857d055f13b56dfce0` |
 | `SideLauncher-0.9.1-recovery-usb.zip` | 1,613 B | `2df5dea7181f0f84908679431373c0e4a11c983870e82e6a40a5240452f87347` |

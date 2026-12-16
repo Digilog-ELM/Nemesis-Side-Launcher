@@ -1,11 +1,43 @@
-# 사이드런처 (SideLauncher) 설치 파일
+# SideLauncher (`digilog.side-launcher`)
 
-현대·기아·제네시스 Gen5W 헤드유닛(Android 4.4.2, NEMESIS 설치 차량)용 우측 분할 3페이지 위젯입니다.
-HMG-API 없이 NEMESIS 단독으로 구동됩니다.
+Standalone 3-page right split-screen overlay widget for Hyundai / Kia / Genesis **NEMESIS Gen5W** head units (Android 4.4.2 KitKat, **HMG-API not required**).  
+**Author: `Digilog-ELM`** | https://blog.naver.com/wing0315
 
-제작: Digilog-ELM | https://blog.naver.com/wing0315
+현대·기아·제네시스 **NEMESIS Gen5W** 헤드유닛용 우측 분할 3페이지 오버레이 위젯입니다. **HMG-API 없이 NEMESIS 단독으로 구동**됩니다. (**제작: `Digilog-ELM`**)
 
-## 파일
+---
+
+## Features / 주요 기능 (`v0.9.1`)
+
+- **NEMESIS Standalone (No HMG-API)**: Runs directly via NEMESIS `[app.0]` (`SideLauncher.apk`) + `[service.0]` (`side-launcher-svc` root Dalvik daemon) and direct runtime-resolved OEM Binder calls.
+- **Multi-Vehicle Compatibility**: Supports ICE, HEV/PHEV, and EV vehicles, including automatic **USM / B-CAN (BCM+VR)** dual seat heat/vent backend detection.
+- **1P Gauge (4 Styles × 3 Modes × 5 Accent Colors)**:
+  - Tap: Speed → RPM → Speed+RPM
+  - Swipe Up/Down: Sporty Ring / Dual Arc HUD / Classic Needle / Big Digital
+  - Long-press (0.45s): 5-color palette & Drive Mode color sync
+- **2P Battery ↔ Fuel Level Gauge + Drive Modes (`SMART / SPORT / ECO`)**:
+  - Tap gauge area to toggle between 8-bar HEV battery and Fuel Level gauge (%, E~F, DTE, Avg economy, low fuel warning).
+- **3P Vehicle Shortcuts (11-Item Catalog + Parked Inline Edit)**:
+  - Climate, A/C, Steering Wheel Heat, Rear Defrost, Driver/Passenger Seat Heat & Vent, Front Defrost, Recirculation, Door Lock.
+- **KO / EN Localization**: Automatic OS language detection + manual override in Settings.
+
+## Build (Linux / Windows)
+
+Place your existing signing keystore at `keys/digilog-elm-app.p12` and pass `APPKS_PASS` (or `keys/keystore.pass`), then run:
+
+```bash
+bash scripts/build_linux.sh
+```
+
+Or on Windows PowerShell:
+
+```powershell
+.\scripts\build.ps1 -AndroidHome "$env:ANDROID_HOME" -KeystorePass "<pass>"
+```
+
+---
+
+## 설치 파일 (`dist/`)
 
 | 파일 | 용도 |
 |---|---|
@@ -22,6 +54,7 @@ HMG-API 없이 NEMESIS 단독으로 구동됩니다.
 - NEMESIS 단독 구동 (HMG-API 불필요)
 - 1P 속도/RPM 게이지(4종 디자인), 2P 배터리/연료 게이지·주행모드, 3P 차량 제어 숏컷 11종
 - 한국어/영어 자동 전환
+- 원본 소스와 설치 파일 업로드
 
 | 파일 | 크기 | SHA-256 |
 |---|---|---|

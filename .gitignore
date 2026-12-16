@@ -1,0 +1,15 @@
+# Private signing keys (never commit to GitHub)
+keys/
+*.key
+*.p12
+*.jks
+*.keystore
+
+# Build intermediates (release ZIPs in dist/ are tracked for direct download)
+build/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*~

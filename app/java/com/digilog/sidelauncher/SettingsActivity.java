@@ -91,7 +91,7 @@ public final class SettingsActivity extends Activity {
             }
         } catch (Throwable ignored) {
         }
-        return "0.9.1";
+        return "0.9.5.1";
     }
 
     @Override
@@ -327,10 +327,10 @@ public final class SettingsActivity extends Activity {
         String ver = resolveVersionName();
         txtTitle.setText(ko ? ("사이드런처 설정 (v" + ver + ")") : ("SideLauncher Settings (v" + ver + ")"));
         txtSub.setText(ko
-                ? "1p 탭: 속도·RPM·복합 · 위아래 스와이프: 4종 · 2p 게이지 탭: 배터리↔연료 · 3p 길게 누르기(정차): 숏컷 편집"
-                : "1p Tap: Speed/RPM/Combo · Swipe Up/Down: 4 Styles · 2p Gauge Tap: Battery↔Fuel · 3p Hold (Park): Edit Shortcuts");
+                ? "1p 탭: 속도·RPM · 스와이프: 4종 · 2p 탭: 배터리↔연료 · 3p 길게(정차): 숏컷편집 · 4p: 미디어/앨범아트"
+                : "1p Tap: Speed/RPM · Swipe: 4 Styles · 2p Tap: Bat↔Fuel · 3p Hold(Park): Edit · 4p: Media");
         lblLang.setText(ko ? "언어 / Language (기본: OS 언어 자동 감지 · 한국어 외 영문)" : "Language / 언어 (Default: OS Auto · English for non-Korean)");
-        lblAccent.setText(ko ? "강조 색상 (속도·RPM 게이지 · 페이지 점)" : "Accent Color (Speed/RPM Gauge · Page Dots)");
+        lblAccent.setText(ko ? "강조 색상 (속도·RPM 게이지 · 4P 미디어 · 페이지 점)" : "Accent Color (Speed/RPM Gauge · 4P Media · Page Dots)");
         lblTune.setText(ko
                 ? "실차 오버레이 튜닝 (기본: ALERT L17 = AA 마크 위 · 카메라 L20 / 순정 패널 L21 아래)"
                 : "Overlay Tuning (Default: ALERT L17 = Above AA Mark · Below Camera L20 / Stock Split L21)");
@@ -472,8 +472,20 @@ public final class SettingsActivity extends Activity {
                     .append("  |  도어잠금: ").append(onOff(v.get("door.lock_state"))).append("\n");
             sb.append("시트열선(운/조): ").append(orDash(v.get("seat_heat.driver")))
                     .append("/").append(orDash(v.get("seat_heat.passenger")))
-                    .append("  |  시트통풍(운/조): ").append(orDash(v.get("seat_vent.driver")))
+                    .append("  |  뒷좌석열선(좌/우): ").append(orDash(v.get("seat_heat.rear_left")))
+                    .append("/").append(orDash(v.get("seat_heat.rear_right")))
+                    .append("  |  통풍(운/조): ").append(orDash(v.get("seat_vent.driver")))
                     .append("/").append(orDash(v.get("seat_vent.passenger")));
+            String camSrc = v.get("diag.camera_src");
+            if (camSrc != null && !camSrc.isEmpty()) {
+                sb.append("\n카메라 소스: ").append(camSrc);
+            }
+            sb.append("  |  EQ: ").append(LiveAudioAnalyzer.getStatusDiag());
+            sb.append("\n미디어/앨범아트: ").append(MediaInfoStore.getDiagSummary());
+            String mediaCmdDiag = v.get("diag.media_cmd");
+            if (mediaCmdDiag != null && !mediaCmdDiag.isEmpty()) {
+                sb.append("\n미디어 제어: ").append(mediaCmdDiag);
+            }
             String rawDiag = v.get("diag.raw");
             if (rawDiag != null && !rawDiag.isEmpty()) {
                 sb.append("\nBCM/시트 원본: ").append(rawDiag);
@@ -510,8 +522,20 @@ public final class SettingsActivity extends Activity {
                     .append("  |  Lock: ").append(onOff(v.get("door.lock_state"))).append("\n");
             sb.append("Seat Heat (D/P): ").append(orDash(v.get("seat_heat.driver")))
                     .append("/").append(orDash(v.get("seat_heat.passenger")))
-                    .append("  |  Seat Vent (D/P): ").append(orDash(v.get("seat_vent.driver")))
+                    .append("  |  Rear Heat (L/R): ").append(orDash(v.get("seat_heat.rear_left")))
+                    .append("/").append(orDash(v.get("seat_heat.rear_right")))
+                    .append("  |  Vent (D/P): ").append(orDash(v.get("seat_vent.driver")))
                     .append("/").append(orDash(v.get("seat_vent.passenger")));
+            String camSrc = v.get("diag.camera_src");
+            if (camSrc != null && !camSrc.isEmpty()) {
+                sb.append("\nCamera Src: ").append(camSrc);
+            }
+            sb.append("  |  EQ: ").append(LiveAudioAnalyzer.getStatusDiag());
+            sb.append("\nMedia/Art: ").append(MediaInfoStore.getDiagSummary());
+            String mediaCmdDiag = v.get("diag.media_cmd");
+            if (mediaCmdDiag != null && !mediaCmdDiag.isEmpty()) {
+                sb.append("\nMedia Cmd: ").append(mediaCmdDiag);
+            }
             String rawDiag = v.get("diag.raw");
             if (rawDiag != null && !rawDiag.isEmpty()) {
                 sb.append("\nBCM/Seat Raw: ").append(rawDiag);

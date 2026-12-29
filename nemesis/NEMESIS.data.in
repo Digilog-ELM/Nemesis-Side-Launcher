@@ -1,14 +1,15 @@
 [nemesis]
-version=1.1
+version=1.2
 id=digilog.side-launcher
 name=SideLauncher
+favicon=icon.png
 type=application,service
 package-version=@VERSION@
-short-desc="Right split-screen widget for Gen5W (KR/EN) by Digilog-ELM"
-detailed-desc="3-page right split-screen widget. P1: speed/RPM gauge in 4 styles. P2: HEV battery or fuel gauge and drive mode. P3: 11 vehicle shortcuts, edited while parked. KR/EN. Runs on NEMESIS alone, no HMG-API needed."
+short-desc="Gen5W Split-Screen SideLauncher · 분할화면 사이드런처 (NEMESIS)"
+detailed-desc="Gen5W 순정 분할화면에서 사용되는 사이드런처입니다. HMG-API 없이 NEMESIS 단독 구동되며 속도, 컨디션, 숏컷, 미디어 페이지로 구성되었습니다. / Gen5W stock split-screen SideLauncher running standalone on NEMESIS without HMG-API. Includes Speed, Condition, Shortcuts, and Media pages. (Digilog-ELM)"
 os="any"
 models="any"
-depends="!hmgapi.mq4-side-widget"
+depends=""
 preinstall=scripts/preinstall.sh
 postinstall=scripts/postinstall.sh
 preuninstall=scripts/preuninstall.sh

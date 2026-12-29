@@ -110,8 +110,10 @@ public final class SideWidgetHostTest {
                 "Mode 0 L22: split open hides overlay");
         check(Boolean.FALSE.equals(mShouldShow.invoke(null, false, true, 0, TYPE_ALERT, true, false, false, false)),
                 "Mode 0: Home hides overlay even if splitVisible stale");
-        check(Boolean.FALSE.equals(mShouldShow.invoke(null, false, true, 0, TYPE_ALERT, false, true, true, false)),
-                "Mode 0: camera overrides AA");
+        check(Boolean.TRUE.equals(mShouldShow.invoke(null, false, true, 0, TYPE_ALERT, false, true, true, false)),
+                "Mode 0 L17: stays attached under L20 hardware camera (no AA flash / instant exit)");
+        check(Boolean.FALSE.equals(mShouldShow.invoke(null, false, true, 0, TYPE_ERROR, false, true, true, false)),
+                "Mode 0 L22: camera hides overlay above L20");
         check(Boolean.FALSE.equals(mShouldShow.invoke(null, true, true, 0, TYPE_ALERT, false, true, true, false)),
                 "Preview: camera overrides preview");
         check(Boolean.TRUE.equals(mShouldShow.invoke(null, false, true, 1, TYPE_ERROR, true, false, false, false)),
@@ -199,11 +201,11 @@ public final class SideWidgetHostTest {
         check(Integer.valueOf(2).equals(mNextMode.invoke(null, 1)), "tap mode 1(rpm)->2(combo)");
         check(Integer.valueOf(0).equals(mNextMode.invoke(null, 2)), "tap mode 2(combo)->0(speed)");
 
-        // 10. ShortcutsPageView 11-item catalog & slot auto-swap
+        // 10. ShortcutsPageView 13-item catalog (incl. rear seat heaters) & slot auto-swap
         Class<?> scCls = Class.forName("com.digilog.sidelauncher.ShortcutsPageView");
         Method mCatSize = scCls.getDeclaredMethod("catalogSize");
         mCatSize.setAccessible(true);
-        check(Integer.valueOf(11).equals(mCatSize.invoke(null)), "11 shortcuts in catalog");
+        check(Integer.valueOf(13).equals(mCatSize.invoke(null)), "13 shortcuts in catalog");
 
         Method mAssignSlot = scCls.getDeclaredMethod("assignSlot", String[].class, int.class, String.class);
         mAssignSlot.setAccessible(true);
@@ -318,6 +320,171 @@ public final class SideWidgetHostTest {
         check(Boolean.TRUE.equals(mValidLow.invoke(null, 0)) && Boolean.TRUE.equals(mValidLow.invoke(null, 1)) && Boolean.FALSE.equals(mValidLow.invoke(null, 2)), "low fuel flag 0/1");
         check(Boolean.TRUE.equals(mValidAvg.invoke(null, 16.4f)) && Boolean.FALSE.equals(mValidAvg.invoke(null, 0.0f)) && Boolean.FALSE.equals(mValidAvg.invoke(null, 120.0f)), "avg fuel 0.1..99.9");
 
+        // 17. v0.9.2 VehicleBridge camera source resolver (ignores sticky reverse when isRearViewOn==false)
+        Method mCamSrc = bridgeCls.getDeclaredMethod("resolveCameraSource",
+                Boolean.class, Boolean.class, Boolean.class, String.class, boolean.class);
+        mCamSrc.setAccessible(true);
+        check("rv".equals(mCamSrc.invoke(null, Boolean.TRUE, Boolean.FALSE, Boolean.FALSE, AA, false)), "rearView true -> rv");
+        check("drvm".equals(mCamSrc.invoke(null, Boolean.FALSE, Boolean.FALSE, Boolean.TRUE, AA, false)), "drvm true -> drvm");
+        check("pkg".equals(mCamSrc.invoke(null, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE, "com.hkmc.system.app.rearcamera", false)), "camera pkg -> pkg");
+        check("".equals(mCamSrc.invoke(null, Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, AA, false)), "sticky reverse ignored when rearView==false");
+        check("rev".equals(mCamSrc.invoke(null, null, Boolean.TRUE, Boolean.FALSE, AA, false)), "reverse fallback used when rearView null");
+        check("".equals(mCamSrc.invoke(null, null, Boolean.TRUE, Boolean.FALSE, AA, true)), "reverse ignored during rearViewJustCleared grace");
+
+        // 18. v0.9.2 3P 3-color OEM LED scheme (Red: seat/wheel heat, Blue: seat vent, Amber: climate/defrost/lock)
+        Method mLedMode = scCls.getDeclaredMethod("ledModeForShortcut", String.class);
+        mLedMode.setAccessible(true);
+        java.lang.reflect.Field fAmber = scCls.getDeclaredField("LED_AMBER");
+        java.lang.reflect.Field fRed = scCls.getDeclaredField("LED_RED");
+        java.lang.reflect.Field fBlue = scCls.getDeclaredField("LED_BLUE");
+        fAmber.setAccessible(true);
+        fRed.setAccessible(true);
+        fBlue.setAccessible(true);
+        int LED_AMBER = fAmber.getInt(null);
+        int LED_RED = fRed.getInt(null);
+        int LED_BLUE = fBlue.getInt(null);
+        check(Integer.valueOf(LED_RED).equals(mLedMode.invoke(null, "seat_heat_driver")), "driver seat heat -> RED LED");
+        check(Integer.valueOf(LED_RED).equals(mLedMode.invoke(null, "seat_heat_passenger")), "passenger seat heat -> RED LED");
+        check(Integer.valueOf(LED_RED).equals(mLedMode.invoke(null, "wheel_heat")), "wheel heat -> RED LED");
+        check(Integer.valueOf(LED_BLUE).equals(mLedMode.invoke(null, "seat_vent_driver")), "driver seat vent -> BLUE LED");
+        check(Integer.valueOf(LED_BLUE).equals(mLedMode.invoke(null, "seat_vent_passenger")), "passenger seat vent -> BLUE LED");
+        check(Integer.valueOf(LED_AMBER).equals(mLedMode.invoke(null, "climate")), "climate -> AMBER LED");
+        check(Integer.valueOf(LED_AMBER).equals(mLedMode.invoke(null, "front_defrost")), "front defrost -> AMBER LED");
+        check(Integer.valueOf(LED_AMBER).equals(mLedMode.invoke(null, "rear_defrost")), "rear defrost -> AMBER LED");
+
+        // 19. v0.9.2 4P MediaInfoStore & BT cover art log parser + WidgetPrefs 4-page count
+        Class<?> prefsCls = Class.forName("com.digilog.sidelauncher.WidgetPrefs");
+        java.lang.reflect.Field fPageCount = prefsCls.getDeclaredField("PAGE_COUNT");
+        fPageCount.setAccessible(true);
+        check(fPageCount.getInt(null) == 4, "WidgetPrefs PAGE_COUNT == 4");
+
+        Class<?> mediaCls = Class.forName("com.digilog.sidelauncher.MediaInfoStore");
+        Method mSrcOf = mediaCls.getDeclaredMethod("sourceOfAction", String.class);
+        mSrcOf.setAccessible(true);
+        check("aa".equals(mSrcOf.invoke(null, "com.hkmc.gpmaudio.widgetupdate")), "gpmaudio -> aa");
+        check("carplay".equals(mSrcOf.invoke(null, "com.hkmc.dipoaudio.widgetupdate")), "dipoaudio -> carplay");
+        check("bt".equals(mSrcOf.invoke(null, "com.hkmc.audio.btaudio.widgetupdate")), "btaudio -> bt");
+        check("usb".equals(mSrcOf.invoke(null, "com.hkmc.audio.usb.widgetupdate")), "usb -> usb");
+        check("radio".equals(mSrcOf.invoke(null, "com.hkmc.radio.widgetupdate")), "radio -> radio");
+        check("radio".equals(mSrcOf.invoke(null, "com.hkmc.radio.dab.widgetupdate")), "dab -> radio");
+
+        Method mFmtClock = mediaCls.getDeclaredMethod("formatClock", long.class);
+        mFmtClock.setAccessible(true);
+        check("1:05".equals(mFmtClock.invoke(null, 65L)), "clock 65s -> 1:05");
+        check("1:02:03".equals(mFmtClock.invoke(null, 3723L)), "clock 3723s -> 1:02:03");
+
+        Method mProg = mediaCls.getDeclaredMethod("computeProgressPermille", long.class, long.class);
+        mProg.setAccessible(true);
+        check(Integer.valueOf(500).equals(mProg.invoke(null, 100L, 200L)), "progress 100/200 -> 500");
+        check(Integer.valueOf(0).equals(mProg.invoke(null, 10L, 0L)), "progress dur 0 -> 0");
+
+        Method mImgPath = mediaCls.getDeclaredMethod("looksLikeImagePath", String.class, String.class);
+        mImgPath.setAccessible(true);
+        check(Boolean.TRUE.equals(mImgPath.invoke(null, "cover_path", "/mnt/bt_cover_art/0/1.jpg")), "jpg path detected");
+        check(Boolean.TRUE.equals(mImgPath.invoke(null, "artwork_uri", "content://com.daudio.gpm/art/1")), "content uri detected");
+        check(Boolean.FALSE.equals(mImgPath.invoke(null, "artist_name", "BIBI")), "plain artist not image path");
+
+        Method mBtArt = tailCls.getDeclaredMethod("parseBtArtFilePath", String.class);
+        mBtArt.setAccessible(true);
+        check("/mnt/bt_cover_art/0/7.jpg".equals(mBtArt.invoke(null,
+                "D/BluetoothAvrcpCT( 1234): onGetImageRsp(target:0, filePath=/mnt/bt_cover_art/0/7.jpg, Status=4)")),
+                "parseBtArtFilePath extracts /mnt/bt_cover_art path");
+
+        // 20. v0.9.2 Media IPC protocol constants
+        check("media_prev".equals(protoCls.getField("CMD_MEDIA_PREV").get(null)), "CMD_MEDIA_PREV");
+        check("media_next".equals(protoCls.getField("CMD_MEDIA_NEXT").get(null)), "CMD_MEDIA_NEXT");
+        check("media_play_pause".equals(protoCls.getField("CMD_MEDIA_PLAY_PAUSE").get(null)), "CMD_MEDIA_PLAY_PAUSE");
+        check("volume_mute_toggle".equals(protoCls.getField("CMD_AUDIO_MUTE_TOGGLE").get(null)), "CMD_AUDIO_MUTE_TOGGLE");
+        check("COPY_ART|".equals(protoCls.getField("REQ_COPY_ART_PREFIX").get(null)), "REQ_COPY_ART_PREFIX");
+
+        // 21. v0.9.3 Rear seat heat (LED + IPC), parseTimeToSeconds, LiveAudioAnalyzer band edges, media routing
+        check(Integer.valueOf(LED_RED).equals(mLedMode.invoke(null, "seat_heat_rear_left")), "rear left seat heat -> RED LED");
+        check(Integer.valueOf(LED_RED).equals(mLedMode.invoke(null, "seat_heat_rear_right")), "rear right seat heat -> RED LED");
+        check("seat_heat_rear_left_cycle".equals(protoCls.getField("CMD_SEAT_HEAT_RL_CYCLE").get(null)), "CMD_SEAT_HEAT_RL_CYCLE");
+        check("seat_heat_rear_right_cycle".equals(protoCls.getField("CMD_SEAT_HEAT_RR_CYCLE").get(null)), "CMD_SEAT_HEAT_RR_CYCLE");
+        check("seat_heat_rear_left_set:".equals(protoCls.getField("CMD_SEAT_HEAT_RL_SET_PREFIX").get(null)), "CMD_SEAT_HEAT_RL_SET_PREFIX");
+        check("seat_heat_rear_right_set:".equals(protoCls.getField("CMD_SEAT_HEAT_RR_SET_PREFIX").get(null)), "CMD_SEAT_HEAT_RR_SET_PREFIX");
+        check("media_aa_prev".equals(protoCls.getField("CMD_MEDIA_AA_PREV").get(null)), "CMD_MEDIA_AA_PREV");
+        check("media_aa_next".equals(protoCls.getField("CMD_MEDIA_AA_NEXT").get(null)), "CMD_MEDIA_AA_NEXT");
+
+        Method mParseTime = mediaCls.getDeclaredMethod("parseTimeToSeconds", String.class, long.class);
+        mParseTime.setAccessible(true);
+        check(Long.valueOf(205L).equals(mParseTime.invoke(null, "3:25", -1L)), "parseTime 3:25 -> 205");
+        check(Long.valueOf(3723L).equals(mParseTime.invoke(null, "01:02:03", -1L)), "parseTime 01:02:03 -> 3723");
+        check(Long.valueOf(120L).equals(mParseTime.invoke(null, "120000", -1L)), "parseTime 120000ms -> 120");
+        check(Long.valueOf(95L).equals(mParseTime.invoke(null, "95", 200L)), "parseTime 95s -> 95");
+        check(Long.valueOf(-1L).equals(mParseTime.invoke(null, "--:--", -1L)), "parseTime --:-- -> -1");
+
+        Class<?> eqCls = Class.forName("com.digilog.sidelauncher.LiveAudioAnalyzer");
+        Method mBandEdges = eqCls.getDeclaredMethod("computeBandEdges", int.class, float.class);
+        mBandEdges.setAccessible(true);
+        int[] edges = (int[]) mBandEdges.invoke(null, 512, 43.066f);
+        check(edges != null && edges.length == 25, "LiveAudioAnalyzer computeBandEdges length == 25");
+        boolean monotonic = edges != null && edges[0] >= 1;
+        if (edges != null) {
+            for (int i = 1; i < edges.length; i++) {
+                if (edges[i] <= edges[i - 1]) {
+                    monotonic = false;
+                    break;
+                }
+            }
+        }
+        check(monotonic, "LiveAudioAnalyzer band edges strictly increasing");
+
+        Method mMediaRoute = svcCls.getDeclaredMethod("resolveMediaDaemonCommand", String.class, String.class, boolean.class);
+        mMediaRoute.setAccessible(true);
+        check("media_aa_prev".equals(mMediaRoute.invoke(null, "media_prev", "aa", true)), "AA prev -> media_aa_prev");
+        check("media_aa_next".equals(mMediaRoute.invoke(null, "media_next", "aa", true)), "AA next -> media_aa_next");
+        check("media_aa_play_pause".equals(mMediaRoute.invoke(null, "media_play_pause", "aa", true)), "AA play/pause -> media_aa_play_pause");
+        check("media_aa_play_pause".equals(mMediaRoute.invoke(null, "media_play_pause", "", true)), "AA fg empty source play/pause -> media_aa_play_pause");
+        check("media_prev".equals(mMediaRoute.invoke(null, "media_prev", "bt", false)), "BT prev -> media_prev");
+        check("volume_mute_toggle".equals(mMediaRoute.invoke(null, "media_play_pause", "radio", false)), "Radio play/pause -> mute toggle");
+
+        Class<?> vbCls = Class.forName("com.digilog.sidelauncher.svc.VehicleBridge");
+        Method mAaKey = vbCls.getDeclaredMethod("selectAaPlayPauseKeyCode", Boolean.class);
+        mAaKey.setAccessible(true);
+        check(Integer.valueOf(232).equals(mAaKey.invoke(null, Boolean.TRUE)), "AA AV-OFF -> KEYCODE_POWER_AVN (232)");
+        check(Integer.valueOf(91).equals(mAaKey.invoke(null, Boolean.FALSE)), "AA AV-ON -> KEYCODE_MUTE (91)");
+        check(Integer.valueOf(91).equals(mAaKey.invoke(null, new Object[] { null })), "AA unknown -> KEYCODE_MUTE (91)");
+
+        // 22. v0.9.5.1 3-state AA play/pause routing & Phone Projection takeover protection
+        check("media_aa_play".equals(protoCls.getField("CMD_MEDIA_AA_PLAY").get(null)), "CMD_MEDIA_AA_PLAY");
+        check("media_aa_pause".equals(protoCls.getField("CMD_MEDIA_AA_PAUSE").get(null)), "CMD_MEDIA_AA_PAUSE");
+
+        Method mMediaRoute4 = svcCls.getDeclaredMethod("resolveMediaDaemonCommand",
+                String.class, String.class, boolean.class, boolean.class);
+        mMediaRoute4.setAccessible(true);
+        check("media_aa_play".equals(mMediaRoute4.invoke(null, "media_play_pause", "aa", true, false)),
+                "AA stopped play/pause -> media_aa_play");
+        check("media_aa_pause".equals(mMediaRoute4.invoke(null, "media_play_pause", "aa", true, true)),
+                "AA playing play/pause -> media_aa_pause");
+
+        Method mAaKey3 = vbCls.getDeclaredMethod("selectAaPlayPauseKeyCode", Boolean.class, Boolean.class, boolean.class);
+        mAaKey3.setAccessible(true);
+        check(Integer.valueOf(91).equals(mAaKey3.invoke(null, Boolean.FALSE, Boolean.FALSE, false)),
+                "AA playing -> pause uses KEYCODE_MUTE (91)");
+        check(Integer.valueOf(91).equals(mAaKey3.invoke(null, Boolean.FALSE, Boolean.TRUE, true)),
+                "AA muted-paused -> play uses KEYCODE_MUTE (91) to unmute & resume");
+        check(Integer.valueOf(232).equals(mAaKey3.invoke(null, Boolean.FALSE, Boolean.FALSE, true)),
+                "AA unmuted standby -> play uses KEYCODE_POWER_AVN (232) to start playback");
+        check(Integer.valueOf(232).equals(mAaKey3.invoke(null, Boolean.TRUE, Boolean.TRUE, true)),
+                "AA AV-OFF -> play uses KEYCODE_POWER_AVN (232)");
+
+        Method mTakeOver = mediaCls.getDeclaredMethod("shouldTakeOverSource",
+                String.class, String.class, boolean.class, boolean.class, boolean.class, boolean.class);
+        mTakeOver.setAccessible(true);
+        check(Boolean.FALSE.equals(mTakeOver.invoke(null, "aa", "bt", false, false, true, false)),
+                "idle BT must not hijack default Phone Projection");
+        check(Boolean.FALSE.equals(mTakeOver.invoke(null, "aa", "radio", false, false, true, false)),
+                "idle Radio must not hijack default Phone Projection");
+        check(Boolean.TRUE.equals(mTakeOver.invoke(null, "aa", "bt", true, false, false, true)),
+                "actively playing BT takes over even from pinned source");
+        check(Boolean.FALSE.equals(mTakeOver.invoke(null, "bt", "usb", false, false, true, true)),
+                "idle USB must not hijack manually selected BT");
+        check(Boolean.TRUE.equals(mTakeOver.invoke(null, "aa", "carplay", false, false, false, false)),
+                "idle CarPlay can align with idle AA projection");
+
         System.out.println("ok  SideWidgetHostTest: all " + assertions + " assertions passed");
     }
 }
+

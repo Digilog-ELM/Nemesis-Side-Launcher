@@ -33,7 +33,8 @@ import java.util.concurrent.Executors;
  *    paired with a local 250ms ActivityManager.getRunningTasks(1) foreground guard so Home / other apps
  *    are NEVER obstructed and camera exit ALWAYS recovers cleanly.
  */
-public final class SideWidgetService extends Service implements ShortcutsPageView.OnShortcutClickListener {
+public final class SideWidgetService extends Service
+        implements ShortcutsPageView.OnShortcutClickListener, MediaPageView.OnMediaActionListener {
     private static final int SPLIT_X = 1280;
     private static final int SPLIT_Y = 0;
     private static final int SPLIT_HEIGHT = 720;
@@ -57,6 +58,7 @@ public final class SideWidgetService extends Service implements ShortcutsPageVie
     private boolean splitVisible = false;
     private boolean daemonAaForeground = false;
     private boolean localAaForeground = false;
+    private boolean localCarPlayForeground = false;
     private boolean localTaskKnown = false;
     private boolean daemonCameraActive = false;
     private boolean localCameraActive = false;
@@ -64,9 +66,36 @@ public final class SideWidgetService extends Service implements ShortcutsPageVie
     private boolean previewMode = false;
     private int attachedWindowType = -1;
     private int attachedWidthPx = -1;
+    private int taskGuardTicks = 0;
+    private boolean detachedSyncInFlight = false;
 
     // One status request at a time; re-posting while one is in flight used to start extra poll loops.
     private boolean pollInFlight = false;
+
+    private final MediaInfoStore.Listener mediaListener = new MediaInfoStore.Listener() {
+        @Override
+        public void onMediaUpdated(final MediaInfoStore.Snapshot snapshot) {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (overlayView != null) {
+                        overlayView.updateMedia(snapshot);
+                        LiveAudioAnalyzer.update(overlayShowing && overlayView.isMediaPage(),
+                                snapshot.source, snapshot.playing);
+                    }
+                }
+            });
+        }
+    };
+
+    private final LiveAudioAnalyzer.Listener eqListener = new LiveAudioAnalyzer.Listener() {
+        @Override
+        public void onEqLevels(float[] levels, boolean live) {
+            if (overlayView != null) {
+                overlayView.updateEqLevels(levels, live);
+            }
+        }
+    };
 
     // Page 1 gauge: fresh speed (and RPM ONLY when in RPM or Speed+RPM mode) every 50ms.
     private static final long SPEED_MS = 50L;
@@ -141,8 +170,11 @@ public final class SideWidgetService extends Service implements ShortcutsPageVie
                                 daemonCameraActive = reply.cameraActive;
                                 screenOff = reply.screenOff;
                                 syncOverlayVisibility();
-                                if (overlayView != null && !reply.values.isEmpty()) {
-                                    overlayView.applyTelemetry(reply.values);
+                                if (!reply.values.isEmpty()) {
+                                    MediaInfoStore.updateFromDaemonTelemetry(reply.values);
+                                    if (overlayView != null) {
+                                        overlayView.applyTelemetry(reply.values);
+                                    }
                                 }
                             }
                             if (overlayShowing) {
@@ -158,8 +190,8 @@ public final class SideWidgetService extends Service implements ShortcutsPageVie
 
     /**
      * Local KitKat ActivityManager foreground guard (250ms).
-     * Guarantees returning to Home (Gen5WLauncher / stock Launcher) or switching to any non-AA app
-     * hides 사이드런처 immediately, and returning to Android Auto restores it reliably.
+     *  - Hides SideLauncher immediately when returning to Home / non-projection apps.
+     *  - Self-recovers every 1s if detached while Android Auto / CarPlay is foreground (e.g. after camera exit).
      */
     private final Runnable taskGuardRunnable = new Runnable() {
         @Override
@@ -167,6 +199,29 @@ public final class SideWidgetService extends Service implements ShortcutsPageVie
             if (!serviceRunning) return;
             checkLocalTopTask();
             syncOverlayVisibility();
+            taskGuardTicks++;
+            if (!overlayShowing && (taskGuardTicks % 4 == 0) && effectiveAaForeground() && !detachedSyncInFlight) {
+                detachedSyncInFlight = true;
+                ioPool.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        final DaemonClient.Reply reply = DaemonClient.fetchStatus();
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                detachedSyncInFlight = false;
+                                if (!serviceRunning || !reply.ok) return;
+                                splitVisible = reply.splitVisible;
+                                daemonAaForeground = reply.aaForeground;
+                                daemonCameraActive = reply.cameraActive;
+                                screenOff = reply.screenOff;
+                                checkLocalTopTask();
+                                syncOverlayVisibility();
+                            }
+                        });
+                    }
+                });
+            }
             mainHandler.postDelayed(taskGuardRunnable, TASK_GUARD_MS);
         }
     };
@@ -199,21 +254,25 @@ public final class SideWidgetService extends Service implements ShortcutsPageVie
 
     /**
      * Pure overlay visibility policy (host unit-tested):
-     *  - Camera (rear / R-gear / DRVM / SVM) and Screen-Off ALWAYS hide the overlay immediately.
-     *  - Manual preview shows inside SettingsActivity (auto-cleared on SettingsActivity.onPause).
+     *  - Screen-Off ALWAYS hides the overlay.
+     *  - Hardware Rear Camera runs at Layer 20 (TYPE_REAR_CAMERA) on Gen5W:
+     *      * At Layer 17 (ALERT), Layer 19 (OVERLAY), or Layer 3 (PHONE): keep overlay attached below L20
+     *        so the AA mark NEVER flashes when camera opens and SideLauncher is instant when camera closes!
+     *      * At Layer 22 (TYPE_SYSTEM_ERROR > L20) or Settings previewMode: hide while cameraActive is true.
      *  - Mode 0 (default, AA mark only):
-     *      * At Layer 17/19/3 (< Stock Split L21): show whenever Android Auto is the foreground task
-     *        so stock split panel slides cleanly ON TOP when opened and 사이드런처 is instant when closed.
-     *      * At Layer 22 (TYPE_SYSTEM_ERROR > Stock Split L21): show only when AA is foreground AND stock split is closed.
-     *  - Mode 1 (AA + Split): show when AA is foreground OR stock split is open.
+     *      * Below Stock Split L21: show whenever AA/CarPlay projection is foreground.
+     *      * Above Stock Split (L22 ERROR): show only when AA/CarPlay is foreground AND stock split is closed.
+     *  - Mode 1 (AA + Split): show when AA/CarPlay is foreground OR stock split is open.
      *  - Mode 2 (Split only): show only when stock split is open.
      */
     static boolean shouldShowOverlay(boolean previewMode, boolean autoShow, int displayMode, int windowType,
                                      boolean splitVisible, boolean aaForeground,
                                      boolean cameraActive, boolean screenOff) {
-        if (cameraActive || screenOff) return false;
-        if (previewMode) return true;
+        if (screenOff) return false;
+        if (previewMode) return !cameraActive;
         if (!autoShow) return false;
+        boolean aboveCameraAndSplit = (windowType == WindowManager.LayoutParams.TYPE_SYSTEM_ERROR);
+        if (cameraActive && aboveCameraAndSplit) return false;
         if (displayMode == WidgetPrefs.DISPLAY_MODE_SPLIT_ONLY) {
             return splitVisible;
         }
@@ -221,8 +280,7 @@ public final class SideWidgetService extends Service implements ShortcutsPageVie
             return aaForeground || splitVisible;
         }
         // Default: DISPLAY_MODE_AA_MARK_ONLY
-        boolean aboveStockSplit = (windowType == WindowManager.LayoutParams.TYPE_SYSTEM_ERROR);
-        return aboveStockSplit ? (aaForeground && !splitVisible) : aaForeground;
+        return aboveCameraAndSplit ? (aaForeground && !splitVisible) : aaForeground;
     }
 
     @Override
@@ -232,6 +290,11 @@ public final class SideWidgetService extends Service implements ShortcutsPageVie
         am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
         prefs = new WidgetPrefs(this);
         serviceRunning = true;
+        BtAvrcp.init(this);
+        MediaInfoStore.register(this);
+        MediaInfoStore.setListener(mediaListener);
+        LiveAudioAnalyzer.setListener(eqListener);
+        MediaInfoStore.requestRefresh(this, true);
         startWatchThread();
         mainHandler.post(taskGuardRunnable);
     }
@@ -266,6 +329,10 @@ public final class SideWidgetService extends Service implements ShortcutsPageVie
     public void onDestroy() {
         serviceRunning = false;
         mainHandler.removeCallbacks(taskGuardRunnable);
+        LiveAudioAnalyzer.setListener(null);
+        MediaInfoStore.setListener(null);
+        MediaInfoStore.unregister();
+        BtAvrcp.release();
         stopWatchThread();
         detachOverlay();
         ioPool.shutdownNow();
@@ -301,6 +368,107 @@ public final class SideWidgetService extends Service implements ShortcutsPageVie
         });
     }
 
+    /** Resolves the right daemon command for the active media source (legacy 3-arg, host unit-tested). */
+    static String resolveMediaDaemonCommand(String rawCmd, String source, boolean aaForeground) {
+        boolean isAa = "aa".equals(source) || ((source == null || source.isEmpty()) && aaForeground);
+        if (SideWidgetProtocol.CMD_MEDIA_PLAY_PAUSE.equals(rawCmd)) {
+            if ("radio".equals(source)) {
+                return SideWidgetProtocol.CMD_AUDIO_MUTE_TOGGLE;
+            }
+            if (isAa) {
+                return SideWidgetProtocol.CMD_MEDIA_AA_PLAY_PAUSE;
+            }
+            return rawCmd;
+        }
+        if (SideWidgetProtocol.CMD_MEDIA_PREV.equals(rawCmd) && isAa) {
+            return SideWidgetProtocol.CMD_MEDIA_AA_PREV;
+        }
+        if (SideWidgetProtocol.CMD_MEDIA_NEXT.equals(rawCmd) && isAa) {
+            return SideWidgetProtocol.CMD_MEDIA_AA_NEXT;
+        }
+        return rawCmd;
+    }
+
+    /** Resolves the right daemon command with live playing state for 3-state AA play/pause (host unit-tested). */
+    static String resolveMediaDaemonCommand(String rawCmd, String source, boolean aaForeground, boolean currentlyPlaying) {
+        boolean isAa = "aa".equals(source) || ((source == null || source.isEmpty()) && aaForeground);
+        if (SideWidgetProtocol.CMD_MEDIA_PLAY_PAUSE.equals(rawCmd)) {
+            if ("radio".equals(source)) {
+                return SideWidgetProtocol.CMD_AUDIO_MUTE_TOGGLE;
+            }
+            if (isAa) {
+                return currentlyPlaying
+                        ? SideWidgetProtocol.CMD_MEDIA_AA_PAUSE
+                        : SideWidgetProtocol.CMD_MEDIA_AA_PLAY;
+            }
+            return rawCmd;
+        }
+        return resolveMediaDaemonCommand(rawCmd, source, aaForeground);
+    }
+
+    @Override
+    public void onMediaAction(final String command) {
+        final MediaInfoStore.Snapshot snap = MediaInfoStore.snapshot();
+        String effectiveCmd = command;
+
+        if (SideWidgetProtocol.CMD_MEDIA_PLAY_PAUSE.equals(command)) {
+            if ("bt".equals(snap.source)) {
+                if (BtAvrcp.togglePlayPause(snap.playing)) {
+                    mainHandler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            MediaInfoStore.requestRefresh(SideWidgetService.this, false);
+                        }
+                    }, 250L);
+                    return;
+                }
+                effectiveCmd = SideWidgetProtocol.CMD_AUDIO_MUTE_TOGGLE;
+            } else if ("carplay".equals(snap.source)) {
+                if (MediaInfoStore.tryHandleCarPlayPlayPause()) {
+                    return;
+                }
+                effectiveCmd = SideWidgetProtocol.CMD_AUDIO_MUTE_TOGGLE;
+            } else {
+                effectiveCmd = resolveMediaDaemonCommand(command, snap.source, effectiveAaForeground(), snap.playing);
+            }
+        } else {
+            effectiveCmd = resolveMediaDaemonCommand(command, snap.source, effectiveAaForeground(), snap.playing);
+        }
+
+        final String dispatchCmd = effectiveCmd;
+        cmdPool.execute(new Runnable() {
+            @Override
+            public void run() {
+                final DaemonClient.Reply reply = DaemonClient.sendCommand(dispatchCmd);
+                mainHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        MediaInfoStore.requestRefresh(SideWidgetService.this, false);
+                        if (overlayShowing) {
+                            mainHandler.removeCallbacks(pollRunnable);
+                            mainHandler.post(pollRunnable);
+                        }
+                        if (!reply.ok && !reply.message.isEmpty()) {
+                            String msg = AppLang.localizeToastMessage(reply.message, AppLang.isKorean(prefs));
+                            Toast.makeText(SideWidgetService.this, msg, Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                }, 250L);
+            }
+        });
+    }
+
+    @Override
+    public void onMediaSourceSelected(String choice) {
+        MediaInfoStore.selectSource(choice, localCarPlayForeground);
+        MediaInfoStore.requestRefresh(this, true);
+    }
+
+    @Override
+    public void onMediaRefreshRequested() {
+        MediaInfoStore.requestRefresh(this, true);
+    }
+
     @SuppressWarnings("deprecation")
     private void checkLocalTopTask() {
         if (am == null) return;
@@ -310,9 +478,14 @@ public final class SideWidgetService extends Service implements ShortcutsPageVie
                 String topPkg = tasks.get(0).topActivity.getPackageName();
                 localTaskKnown = true;
                 localCameraActive = isCameraPkg(topPkg);
+                boolean cpPkg = isCarPlayPkg(topPkg);
+                localCarPlayForeground = !localCameraActive && cpPkg;
                 // CarPlay full screen (split off, 1920 wide) covers the right slot, so follow the daemon's log-based verdict.
                 localAaForeground = !localCameraActive && (isAndroidAutoPkg(topPkg)
-                        || (isCarPlayPkg(topPkg) && daemonAaForeground));
+                        || (cpPkg && daemonAaForeground));
+                if (!localCameraActive && (isAndroidAutoPkg(topPkg) || cpPkg)) {
+                    MediaInfoStore.syncProjectionForeground(cpPkg);
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -385,12 +558,15 @@ public final class SideWidgetService extends Service implements ShortcutsPageVie
             lp.gravity = Gravity.TOP | Gravity.LEFT;
             lp.setTitle("SideLauncher");
 
-            overlayView = new SideWidgetOverlayView(this, prefs, this);
+            overlayView = new SideWidgetOverlayView(this, prefs, this, this);
             wm.addView(overlayView, lp);
             attachedWindowType = winType;
             attachedWidthPx = winWidth;
             overlayShowing = true;
 
+            MediaInfoStore.requestRefresh(this, false);
+            MediaInfoStore.Snapshot s = MediaInfoStore.snapshot();
+            LiveAudioAnalyzer.update(overlayView.isMediaPage(), s.source, s.playing);
             mainHandler.removeCallbacks(pollRunnable);
             mainHandler.post(pollRunnable);
             mainHandler.removeCallbacks(speedRunnable);
@@ -405,6 +581,7 @@ public final class SideWidgetService extends Service implements ShortcutsPageVie
 
     private void detachOverlay() {
         overlayShowing = false;
+        LiveAudioAnalyzer.stop();
         mainHandler.removeCallbacks(pollRunnable);
         mainHandler.removeCallbacks(speedRunnable);
         if (overlayView != null) {

@@ -60,6 +60,12 @@ final class DaemonClient {
         return request("CMD|" + cmd);
     }
 
+    static String copyArt(String srcPath) {
+        if (srcPath == null || srcPath.isEmpty()) return null;
+        Reply r = request(SideWidgetProtocol.REQ_COPY_ART_PREFIX + srcPath);
+        return (r.ok && r.message != null && r.message.startsWith("/")) ? r.message : null;
+    }
+
     private static Reply request(String line) {
         LocalSocket sock = null;
         try {

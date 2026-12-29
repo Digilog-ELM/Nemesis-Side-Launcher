@@ -1,18 +1,26 @@
 package com.digilog.sidelauncher.svc;
 
+import android.os.SystemClock;
+
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.util.Locale;
 
 /**
- * Tails KitKat logcat for three signals verified on Gen5W (probe18 & probe2):
+ * Tails KitKat logcat for signals verified on Gen5W:
  *  1. Split-screen floating window visibility:
  *       "setSplitSeenShow with floating window isShow = true / false"
- *     Fires on split-screen toggle, Home navigation, Android Auto return, and R-gear rear camera.
- *  2. Drive mode frames from SystemService:
+ *  2. Rear view status changes from RightScreenHome:
+ *       "onRearViewStatusChanged on = true / false"
+ *  3. Drive mode frames from SystemService:
  *       "SYS_DRIVE_MODE_DATA_M_RESP: 0x0f 0x01 0xNN ..." (02=ECO, 03=SPORT, 05=SMART)
- *  3. SplitScreenViewHev supplemental mode/battery updates:
+ *  4. SplitScreenViewHev supplemental mode/battery updates:
  *       "systemMode = N" and "batteryLevel = N"
+ *  5. Bluetooth AVRCP BIP cover art paths:
+ *       "BluetoothAvrcpCT: onGetImageRsp(..., filePath=/mnt/bt_cover_art/0/N.jpg, Status=4)"
  */
 final class SplitScreenLogTail {
     interface Listener {
@@ -29,6 +37,8 @@ final class SplitScreenLogTail {
     private static final String MARK_HEV_BAT = "batteryLevel = ";
     // e.g. "D CarPlay_: [ DipoService ] isCPResolutionFullScreenMode() width : 1920"
     private static final String MARK_CP_WIDTH = "isCPResolutionFullScreenMode() width :";
+    private static final String ART_TMP_DIR = "/data/local/tmp";
+    private static final long BT_NO_ART_CLEAR_MS = 6000L;
 
     private final Listener listener;
     private volatile boolean running = true;
@@ -39,6 +49,14 @@ final class SplitScreenLogTail {
     private volatile int lastLogHevMode = -1;
     private volatile int lastLogHevBattery = -1;
     private volatile String lastSplitLogLine = "";
+
+    private static volatile long artCopySeq = 0L;
+    private static volatile String lastCopiedAnyArtPath = null;
+    private volatile String btArtPath = null;
+    private volatile long btArtAtMs = 0L;
+    private volatile long btTrackChangedAtMs = 0L;
+    private volatile String btLastTitle = "";
+
     private Thread thread;
 
     SplitScreenLogTail(Listener listener) {
@@ -54,7 +72,7 @@ final class SplitScreenLogTail {
                 while (running) {
                     Process p = null;
                     try {
-                        // Filter only the relevant tags (matches proven KitKat logcat -s usage in MediaLogTail/DriveModeTail)
+                        // Filter only the relevant tags (matches proven KitKat logcat -s usage)
                         p = Runtime.getRuntime().exec(new String[] {
                                 "logcat", "-v", "brief", "-s",
                                 "SplitScreen:V",
@@ -69,7 +87,9 @@ final class SplitScreenLogTail {
                                 "SplitScreenViewHev:D",
                                 "SplitHevManager:D",
                                 "SystemService:D",
-                                "CarPlay_:D"
+                                "CarPlay_:D",
+                                "BluetoothAvrcpCT:D",
+                                "BTA_BT_PLAYER_MANAGER:D"
                         });
                         BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
                         String line;
@@ -177,6 +197,29 @@ final class SplitScreenLogTail {
                 if (val >= 0 && val <= 16) {
                     lastLogHevBattery = val;
                 }
+            }
+            return;
+        }
+
+        // 4. Bluetooth AVRCP BIP cover art ("onGetImageRsp(... filePath=/mnt/bt_cover_art/0/N.jpg, Status=4)")
+        if (line.contains("onGetImageRsp(") && line.contains("filePath=")) {
+            String src = parseBtArtFilePath(line);
+            if (src != null) {
+                String copied = copyArtFileToTmp(src, "side-launcher-btart", btArtPath);
+                if (copied != null) {
+                    btArtPath = copied;
+                    btArtAtMs = SystemClock.elapsedRealtime();
+                }
+            }
+            return;
+        }
+        int osdIdx = line.indexOf("entered OSD change");
+        if (osdIdx >= 0) {
+            int ti = line.indexOf(" title ", osdIdx);
+            String title = ti >= 0 ? line.substring(ti + 7).trim() : "";
+            if (!title.equals(btLastTitle)) {
+                btLastTitle = title;
+                btTrackChangedAtMs = SystemClock.elapsedRealtime();
             }
         }
     }
@@ -296,5 +339,85 @@ final class SplitScreenLogTail {
 
     String lastSplitLogLine() {
         return lastSplitLogLine;
+    }
+
+    String currentBtArtPath() {
+        String p = btArtPath;
+        if (p == null) return null;
+        long now = SystemClock.elapsedRealtime();
+        if (btTrackChangedAtMs > btArtAtMs && (now - btTrackChangedAtMs) > BT_NO_ART_CLEAR_MS) {
+            return null;
+        }
+        return p;
+    }
+
+    static String parseBtArtFilePath(String line) {
+        if (line == null) return null;
+        int a = line.indexOf("filePath=");
+        if (a < 0) return null;
+        a += "filePath=".length();
+        int b = line.indexOf(',', a);
+        if (b < 0) b = line.indexOf(')', a);
+        if (b < 0) b = line.length();
+        String path = line.substring(a, b).trim();
+        return path.startsWith("/") ? path : null;
+    }
+
+    /** Copies a root-readable cover art image to world-readable /data/local/tmp (0644) for the overlay app. */
+    static synchronized String copyArtFileToTmp(String srcPath, String prefix, String prevPath) {
+        if (srcPath == null) return null;
+        String clean = srcPath.trim();
+        if (clean.startsWith("file://")) clean = clean.substring(7);
+        if (!clean.startsWith("/") || clean.contains("..")) return null;
+        boolean allowedRoot = clean.startsWith("/mnt/")
+                || clean.startsWith("/data/")
+                || clean.startsWith("/cache/")
+                || clean.startsWith("/tmp/")
+                || clean.startsWith("/storage/");
+        if (!allowedRoot) return null;
+        File in = new File(clean);
+        if (!in.isFile() || in.length() <= 0L || in.length() > 4_000_000L) return null;
+        long seq = ++artCopySeq;
+        String safePrefix = (prefix == null || prefix.isEmpty()) ? "side-launcher-art" : prefix;
+        File out = new File(ART_TMP_DIR, safePrefix + "-" + seq + ".jpg");
+        FileInputStream fi = null;
+        FileOutputStream fo = null;
+        try {
+            fi = new FileInputStream(in);
+            fo = new FileOutputStream(out);
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = fi.read(buf)) > 0) {
+                fo.write(buf, 0, n);
+            }
+            fo.close();
+            fo = null;
+            out.setReadable(true, false);
+            String res = out.getAbsolutePath();
+            String oldToDelete = prevPath != null ? prevPath : lastCopiedAnyArtPath;
+            if (prevPath == null) lastCopiedAnyArtPath = res;
+            if (oldToDelete != null && !oldToDelete.equals(res) && oldToDelete.startsWith(ART_TMP_DIR + "/")) {
+                try {
+                    new File(oldToDelete).delete();
+                } catch (Throwable ignored) {
+                }
+            }
+            return res;
+        } catch (Throwable t) {
+            try {
+                out.delete();
+            } catch (Throwable ignored) {
+            }
+            return null;
+        } finally {
+            try {
+                if (fi != null) fi.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (fo != null) fo.close();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 }

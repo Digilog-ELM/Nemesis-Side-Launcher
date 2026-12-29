@@ -1,4 +1,4 @@
-# Standalone NEMESIS Windows PowerShell build for SideLauncher v0.9.1 (zero HMG-API).
+# Standalone NEMESIS Windows PowerShell build for SideLauncher v0.9.5.1 (zero HMG-API).
 param(
     [string]$AndroidHome = $env:ANDROID_HOME,
     [string]$Keystore = "",
@@ -7,7 +7,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$Version = "0.9.1"
+$Version = "0.9.5.1"
 $PkgId = "digilog.side-launcher"
 
 if (-not $AndroidHome) {
@@ -89,6 +89,7 @@ $OutApk = Join-Path $Ns "app\SideLauncher.apk"
 
 $metaText = [System.IO.File]::ReadAllText((Join-Path $Root "nemesis\NEMESIS.data.in"), [System.Text.UTF8Encoding]::new($false)).Replace("@VERSION@", $Version).Replace("`r`n", "`n")
 [System.IO.File]::WriteAllText((Join-Path $Ns "NEMESIS.data"), $metaText, [System.Text.UTF8Encoding]::new($false))
+Copy-Item (Join-Path $Root "nemesis\icon.png") (Join-Path $Ns "icon.png") -Force
 Write-LfFile (Join-Path $Root "nemesis\settings.json") (Join-Path $Ns "settings.json")
 Write-LfFile (Join-Path $Root "nemesis\bin\run-svc.sh") (Join-Path $Ns "bin\run-svc.sh")
 Write-LfFile (Join-Path $Root "nemesis\bin\open.sh") (Join-Path $Ns "bin\open.sh")

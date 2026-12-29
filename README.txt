@@ -1,5 +1,5 @@
 ==============================================================
-  SideLauncher v0.9.1 (NEMESIS Standalone) — Gen5W Head Unit
+  SideLauncher v0.9.5.1 (NEMESIS Standalone) — Gen5W Head Unit
   Author: Digilog-ELM | https://blog.naver.com/wing0315
 ==============================================================
 

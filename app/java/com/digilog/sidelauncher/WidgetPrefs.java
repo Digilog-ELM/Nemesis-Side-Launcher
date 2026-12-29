@@ -22,6 +22,7 @@ final class WidgetPrefs {
     private static final String KEY_LAST_DRIVE_MODE = "last_drive_mode"; // persisted drive mode so 2p is populated at boot
     private static final String KEY_LANGUAGE = "ui_language";            // 0=auto(OS), 1=ko, 2=en
     private static final String KEY_HYBRID_FUEL_MODE = "hybrid_fuel_mode"; // false=battery, true=fuel gauge
+    private static final String KEY_MEDIA_FULLSCREEN_ART = "media_fullscreen_art"; // false=standard, true=fullscreen cover
 
     static final int DISPLAY_MODE_AA_MARK_ONLY = 0;
     static final int DISPLAY_MODE_AA_AND_SPLIT = 1;
@@ -59,13 +60,15 @@ final class WidgetPrefs {
         this.sp = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    static final int PAGE_COUNT = 4;
+
     int getLastPage() {
         int p = sp.getInt(KEY_LAST_PAGE, 0);
-        return Math.max(0, Math.min(2, p));
+        return Math.max(0, Math.min(PAGE_COUNT - 1, p));
     }
 
     void setLastPage(int page) {
-        sp.edit().putInt(KEY_LAST_PAGE, Math.max(0, Math.min(2, page))).apply();
+        sp.edit().putInt(KEY_LAST_PAGE, Math.max(0, Math.min(PAGE_COUNT - 1, page))).apply();
     }
 
     int getAccentIndex() {
@@ -184,6 +187,14 @@ final class WidgetPrefs {
 
     void setHybridFuelMode(boolean fuelMode) {
         sp.edit().putBoolean(KEY_HYBRID_FUEL_MODE, fuelMode).apply();
+    }
+
+    boolean isMediaFullscreenArt() {
+        return sp.getBoolean(KEY_MEDIA_FULLSCREEN_ART, false);
+    }
+
+    void setMediaFullscreenArt(boolean fullscreen) {
+        sp.edit().putBoolean(KEY_MEDIA_FULLSCREEN_ART, fullscreen).apply();
     }
 
     int getWindowType() {

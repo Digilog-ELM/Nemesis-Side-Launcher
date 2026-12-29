@@ -5,6 +5,10 @@ import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
 import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.InputEvent;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
 
 import com.digilog.sidelauncher.ipc.SideWidgetProtocol;
 
@@ -18,8 +22,8 @@ import java.util.Map;
 
 /**
  * Standalone direct OEM Binder vehicle bridge for Gen5W SideLauncher (no HMG-API dependency).
- * Reads speed, RPM, gear, HEV battery & fuel gauge, drive mode, climate, heaters, and seats,
- * and sends all 11 shortcut commands directly via runtime-resolved Gen5W Binder transactions.
+ * Reads speed, RPM, gear, HEV battery & fuel gauge, drive mode, climate, heaters, seats, audio mute,
+ * and sends shortcut & media transport commands directly via runtime-resolved Gen5W Binder / InputManager.
  */
 final class VehicleBridge {
     private static final String SVC_HSCAN = "tm_hscan_service";
@@ -51,17 +55,31 @@ final class VehicleBridge {
     private static final String SVC_PGS = "com.hkmc.micom.pgs";
     private static final String IFACE_PGS = "com.hkmc.pgs.IPgsService";
 
+    private static final String SVC_AUDIO = "com.hkmc.micom.audiosetup";
+    private static final String IFACE_AUDIO = "com.hkmc.media.IMicomAudioService";
+
+    // Verified HKMC Gen5W front-panel SEEK keys (music: next/prev track, radio: next/prev channel)
+    private static final int KEYCODE_HKMC_SEEK_UP = 225;
+    private static final int KEYCODE_HKMC_SEEK_DOWN = 226;
+    // Verified HKMC Gen5W steering-wheel & dial keys for Android Auto (AAProjection GalReceiverService)
+    private static final int KEYCODE_HKMC_STEERING_PREV = KeyEvent.KEYCODE_CHANNEL_UP;   // 166 -> AA sendKeyEvent(88)
+    private static final int KEYCODE_HKMC_STEERING_NEXT = KeyEvent.KEYCODE_CHANNEL_DOWN; // 167 -> AA sendKeyEvent(87)
+    private static final int KEYCODE_HKMC_STEERING_MUTE = KeyEvent.KEYCODE_MUTE;         // 91  -> ModeManager Toggle Mute -> AA onMute(127/126)
+    private static final int KEYCODE_HKMC_POWER_AVN = 232;                               // 232 -> ModeManager AV ON/OFF -> AA onAVOn(126)
+
     static final class DisplayState {
         final String fgPackage;
         final boolean aaForeground;
         final boolean cameraActive;
         final boolean screenOff;
+        final String cameraSource;
 
-        DisplayState(String fgPackage, boolean aaForeground, boolean cameraActive, boolean screenOff) {
+        DisplayState(String fgPackage, boolean aaForeground, boolean cameraActive, boolean screenOff, String cameraSource) {
             this.fgPackage = fgPackage == null ? "" : fgPackage;
             this.aaForeground = aaForeground;
             this.cameraActive = cameraActive;
             this.screenOff = screenOff;
+            this.cameraSource = cameraSource == null ? "" : cameraSource;
         }
     }
 
@@ -214,8 +232,11 @@ final class VehicleBridge {
 
     private Boolean cachedDrvTwoStep = null;
     private Boolean cachedAstTwoStep = null;
+    private Boolean cachedRlTwoStep = null;
+    private Boolean cachedRrTwoStep = null;
     private Boolean cachedUsmSeatBackend = null;
     private volatile String lastSeatBackendTag = "auto";
+    private volatile String lastMediaCmdDiag = "";
 
     private IBinder registeredBcmService;
     private IBinder bcmListenerToken;
@@ -236,6 +257,8 @@ final class VehicleBridge {
     private volatile boolean bcmRemoteHeatSeen = false;
     private volatile int bcmSeatHeatDrv = -1;
     private volatile int bcmSeatHeatAst = -1;
+    private volatile int bcmSeatHeatRl = -1;
+    private volatile int bcmSeatHeatRr = -1;
     private volatile int bcmSeatVentDrv = -1;
     private volatile int bcmSeatVentAst = -1;
     private volatile int bcmLockState = -1;
@@ -293,7 +316,24 @@ final class VehicleBridge {
         return null;
     }
 
-    DisplayState readDisplayState(boolean carPlayFull) {
+    /**
+     * Resolves which source reports camera active ("" if inactive).
+     * IModeManager.isRearViewOn() is authoritative for the hardware rear-view layer:
+     * when it explicitly reports FALSE (and DRVM is not on), a lagging/sticky IPgsService.isReverseStatus()
+     * must not keep cameraActive stuck true after camera exit.
+     */
+    static String resolveCameraSource(Boolean rearView, Boolean reverse, Boolean drvm,
+                                      String fgPkg, boolean rearViewJustCleared) {
+        if (Boolean.TRUE.equals(rearView)) return "rv";
+        if (Boolean.TRUE.equals(drvm)) return "drvm";
+        if (isCameraPackage(fgPkg)) return "pkg";
+        if (Boolean.TRUE.equals(reverse) && !Boolean.FALSE.equals(rearView) && !rearViewJustCleared) {
+            return "rev";
+        }
+        return "";
+    }
+
+    DisplayState readDisplayState(boolean carPlayFull, boolean rearViewJustCleared) {
         // Real Android top task first (IModeManager does NOT update when returning to custom/stock Home!)
         String fg = getTopTaskPackageViaActivityManager();
         if (fg == null || fg.isEmpty()) {
@@ -305,13 +345,13 @@ final class VehicleBridge {
         Boolean reverse = callBooleanNoArg(SVC_PGS, IFACE_PGS, "isReverseStatus", false);
         Boolean drvm = callBooleanNoArg(SVC_PGS, IFACE_PGS, "isDrivingRearViewOn", false);
 
-        boolean cameraActive = Boolean.TRUE.equals(rearView)
-                || Boolean.TRUE.equals(reverse)
-                || Boolean.TRUE.equals(drvm)
-                || isCameraPackage(fg);
-        boolean aaFg = !cameraActive && projectionForeground(fg, carPlayFull);
+        String camSrc = resolveCameraSource(rearView, reverse, drvm, fg, rearViewJustCleared);
+        boolean cameraActive = !camSrc.isEmpty();
+        // Keep aaForeground true whenever AA/CarPlay is the top Android task; SideWidgetService decides
+        // whether to hide during hardware camera based on window layer (L17/L19/L3 stay safely under L20).
+        boolean aaFg = projectionForeground(fg, carPlayFull);
         boolean screenOff = Boolean.FALSE.equals(screenOn);
-        return new DisplayState(fg, aaFg, cameraActive, screenOff);
+        return new DisplayState(fg, aaFg, cameraActive, screenOff, camSrc);
     }
 
     void pollFast(Map<String, String> out) {
@@ -455,6 +495,31 @@ final class VehicleBridge {
             out.put("seat_vent.passenger", String.valueOf(normalizeVentValue(bcmSeatVentAst)));
         }
 
+        // Rear seat heaters (2nd row left/right): BCM -> USM -> live BCM callback
+        boolean rlTwoStep = isSeatTwoStep("rear_left");
+        Integer rlSeatBcm = callIntNoArg(SVC_BCM, IFACE_BCM, "getRLSeatHeatState", false);
+        Integer rlSeat = rlSeatBcm;
+        if (!isValidSeatState(rlSeat)) {
+            rlSeat = callIntNoArg(SVC_USM, IFACE_USM, "getRearSeatHeat_LeftState", false);
+        }
+        if (isValidSeatState(rlSeat)) {
+            decodeSeatState(out, "rear_left", rlSeat, false, rlTwoStep);
+        } else if (bcmSeatHeatRl >= 0) {
+            out.put("seat_heat.rear_left", String.valueOf(decodeSeatCallbackValue(bcmSeatHeatRl, rlTwoStep)));
+        }
+
+        boolean rrTwoStep = isSeatTwoStep("rear_right");
+        Integer rrSeatBcm = callIntNoArg(SVC_BCM, IFACE_BCM, "getRRSeatHeatState", false);
+        Integer rrSeat = rrSeatBcm;
+        if (!isValidSeatState(rrSeat)) {
+            rrSeat = callIntNoArg(SVC_USM, IFACE_USM, "getRearSeatHeat_RightState", false);
+        }
+        if (isValidSeatState(rrSeat)) {
+            decodeSeatState(out, "rear_right", rrSeat, false, rrTwoStep);
+        } else if (bcmSeatHeatRr >= 0) {
+            out.put("seat_heat.rear_right", String.valueOf(decodeSeatCallbackValue(bcmSeatHeatRr, rrTwoStep)));
+        }
+
         // Door lock state from IBCMListener (0 = locked -> "1", 1 = unlocked -> "0")
         if (bcmLockState == 0 || bcmLockState == 1) {
             out.put("door.lock_state", bcmLockState == 0 ? "1" : "0");
@@ -469,7 +534,18 @@ final class VehicleBridge {
                 + " seat=" + lastSeatBackendTag
                 + " drv=" + (drvSeatBcm != null ? drvSeatBcm : -1) + "/" + bcmSeatHeatDrv + "v" + bcmSeatVentDrv
                 + " ast=" + (astSeatBcm != null ? astSeatBcm : -1) + "/" + bcmSeatHeatAst + "v" + bcmSeatVentAst
+                + " rl=" + (rlSeatBcm != null ? rlSeatBcm : -1) + "/" + bcmSeatHeatRl
+                + " rr=" + (rrSeatBcm != null ? rrSeatBcm : -1) + "/" + bcmSeatHeatRr
                 + " whl=" + bcmWheelHeat + " dfg=" + bcmDefogger + " lck=" + bcmLockState);
+        if (!lastMediaCmdDiag.isEmpty()) {
+            out.put("diag.media_cmd", lastMediaCmdDiag);
+        }
+
+        // Audio mute state for Page 4 Radio/AA mute indicator
+        Integer mutedState = callIntNoArg(SVC_AUDIO, IFACE_AUDIO, "getUserMuteState", false);
+        if (mutedState != null && (mutedState == 0 || mutedState == 1)) {
+            out.put("audio.muted", mutedState != 0 ? "1" : "0");
+        }
 
         // Initial/live drive mode from BCM callback (answers getDriveMode() on startup!)
         if (bcmDriveModeCode > 0) {
@@ -534,6 +610,14 @@ final class VehicleBridge {
                 int lvl = parseIntSafe(cmd.substring(SideWidgetProtocol.CMD_SEAT_HEAT_PASS_SET_PREFIX.length()), 0);
                 return setSeatClimate("passenger", true, lvl, isSeatTwoStep("passenger"));
             }
+            if (cmd.startsWith(SideWidgetProtocol.CMD_SEAT_HEAT_RL_SET_PREFIX)) {
+                int lvl = parseIntSafe(cmd.substring(SideWidgetProtocol.CMD_SEAT_HEAT_RL_SET_PREFIX.length()), 0);
+                return setSeatClimate("rear_left", true, lvl, isSeatTwoStep("rear_left"));
+            }
+            if (cmd.startsWith(SideWidgetProtocol.CMD_SEAT_HEAT_RR_SET_PREFIX)) {
+                int lvl = parseIntSafe(cmd.substring(SideWidgetProtocol.CMD_SEAT_HEAT_RR_SET_PREFIX.length()), 0);
+                return setSeatClimate("rear_right", true, lvl, isSeatTwoStep("rear_right"));
+            }
             if (cmd.startsWith(SideWidgetProtocol.CMD_SEAT_VENT_DRV_SET_PREFIX)) {
                 int lvl = parseIntSafe(cmd.substring(SideWidgetProtocol.CMD_SEAT_VENT_DRV_SET_PREFIX.length()), 0);
                 return setSeatClimate("driver", false, lvl, false);
@@ -574,9 +658,12 @@ final class VehicleBridge {
                 return applyRearDefrost(want);
             }
             if (SideWidgetProtocol.CMD_SEAT_HEAT_DRV_CYCLE.equals(cmd)
-                    || SideWidgetProtocol.CMD_SEAT_HEAT_PASS_CYCLE.equals(cmd)) {
-                boolean driver = SideWidgetProtocol.CMD_SEAT_HEAT_DRV_CYCLE.equals(cmd);
-                String seat = driver ? "driver" : "passenger";
+                    || SideWidgetProtocol.CMD_SEAT_HEAT_PASS_CYCLE.equals(cmd)
+                    || SideWidgetProtocol.CMD_SEAT_HEAT_RL_CYCLE.equals(cmd)
+                    || SideWidgetProtocol.CMD_SEAT_HEAT_RR_CYCLE.equals(cmd)) {
+                String seat = SideWidgetProtocol.CMD_SEAT_HEAT_DRV_CYCLE.equals(cmd) ? "driver"
+                        : (SideWidgetProtocol.CMD_SEAT_HEAT_PASS_CYCLE.equals(cmd) ? "passenger"
+                        : (SideWidgetProtocol.CMD_SEAT_HEAT_RL_CYCLE.equals(cmd) ? "rear_left" : "rear_right"));
                 boolean twoStep = isSeatTwoStep(seat);
                 int level = parseIntSafe(cur.get("seat_heat." + seat), 0);
                 int next = cycleSeatStep(level, twoStep);
@@ -590,9 +677,122 @@ final class VehicleBridge {
                 int next = cycleSeatStep(level, false);
                 return setSeatClimate(seat, false, next, false);
             }
+            if (SideWidgetProtocol.CMD_MEDIA_AA_NEXT.equals(cmd)
+                    || SideWidgetProtocol.CMD_MEDIA_AA_PREV.equals(cmd)) {
+                int code = SideWidgetProtocol.CMD_MEDIA_AA_NEXT.equals(cmd)
+                        ? KEYCODE_HKMC_STEERING_NEXT : KEYCODE_HKMC_STEERING_PREV;
+                boolean ok = injectKeyTap(code);
+                return new CommandReply(ok, ok ? ("AA media key " + code) : ("AA media key " + code + " failed"));
+            }
+            if (SideWidgetProtocol.CMD_MEDIA_AA_PLAY.equals(cmd)
+                    || SideWidgetProtocol.CMD_MEDIA_AA_PAUSE.equals(cmd)) {
+                boolean wantPlay = SideWidgetProtocol.CMD_MEDIA_AA_PLAY.equals(cmd);
+                Boolean avOff = callBooleanNoArg(SVC_MODE, IFACE_MODE, "isAvOff", false);
+                Integer m = callIntNoArg(SVC_AUDIO, IFACE_AUDIO, "getUserMuteState", false);
+                Boolean muted = (m != null && (m == 0 || m == 1))
+                        ? Boolean.valueOf(m != 0)
+                        : ("1".equals(cur.get("audio.muted")) ? Boolean.TRUE : Boolean.FALSE);
+                int code = selectAaPlayPauseKeyCode(avOff, muted, wantPlay);
+                boolean ok = injectKeyTap(code);
+                lastMediaCmdDiag = "aa_" + (wantPlay ? "play" : "pause")
+                        + "(avOff=" + avOff + ",muted=" + muted + ",key=" + code + ") ok=" + ok;
+                return new CommandReply(ok, ok ? ("AA " + (wantPlay ? "play" : "pause") + " key " + code)
+                        : ("AA " + (wantPlay ? "play" : "pause") + " key " + code + " failed"));
+            }
+            if (SideWidgetProtocol.CMD_MEDIA_AA_PLAY_PAUSE.equals(cmd)) {
+                Boolean avOff = callBooleanNoArg(SVC_MODE, IFACE_MODE, "isAvOff", false);
+                int code = selectAaPlayPauseKeyCode(avOff);
+                boolean ok = injectKeyTap(code);
+                lastMediaCmdDiag = "aa_play_pause(avOff=" + avOff + ",key=" + code + ") ok=" + ok;
+                return new CommandReply(ok, ok ? ("AA play/pause key " + code) : ("AA play/pause key " + code + " failed"));
+            }
+            if (SideWidgetProtocol.CMD_MEDIA_NEXT.equals(cmd)
+                    || SideWidgetProtocol.CMD_MEDIA_PREV.equals(cmd)
+                    || SideWidgetProtocol.CMD_MEDIA_PLAY_PAUSE.equals(cmd)) {
+                int code = SideWidgetProtocol.CMD_MEDIA_NEXT.equals(cmd) ? KEYCODE_HKMC_SEEK_UP
+                        : (SideWidgetProtocol.CMD_MEDIA_PREV.equals(cmd) ? KEYCODE_HKMC_SEEK_DOWN : KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                boolean ok = injectKeyTap(code);
+                return new CommandReply(ok, ok ? ("Media key " + code) : ("Media key " + code + " failed"));
+            }
+            if (SideWidgetProtocol.CMD_AUDIO_MUTE_TOGGLE.equals(cmd)) {
+                Integer m = callIntNoArg(SVC_AUDIO, IFACE_AUDIO, "getUserMuteState", false);
+                boolean muted = (m != null) ? (m != 0) : "1".equals(cur.get("audio.muted"));
+                boolean ok = callVoidNoArg(SVC_AUDIO, IFACE_AUDIO, muted ? "unMuteAV" : "muteAV");
+                lastMediaCmdDiag = "mute(" + (muted ? "unMuteAV" : "muteAV") + ") ok=" + ok;
+                return new CommandReply(ok, ok ? (muted ? "음소거 해제" : "음소거") : "오디오 제어 오류",
+                        "audio.muted", muted ? "0" : "1");
+            }
             return new CommandReply(false, "Unknown command: " + cmd);
         } catch (Throwable t) {
             return new CommandReply(false, "Exception: " + t.getMessage());
+        }
+    }
+
+    /** Legacy 2-state AA play/pause key selector (host unit-tested). */
+    static int selectAaPlayPauseKeyCode(Boolean avOff) {
+        return Boolean.TRUE.equals(avOff) ? KEYCODE_HKMC_POWER_AVN : KEYCODE_HKMC_STEERING_MUTE;
+    }
+
+    /**
+     * 3-state AA play/pause key selector (host unit-tested):
+     *  - Want pause (currently playing): KEYCODE_HKMC_STEERING_MUTE (91)
+     *  - Want play:
+     *      * AV OFF -> KEYCODE_HKMC_POWER_AVN (232)
+     *      * Muted (paused via mute) -> KEYCODE_HKMC_STEERING_MUTE (91) to unmute & resume
+     *      * Unmuted standby / initial start -> KEYCODE_HKMC_POWER_AVN (232) to start playback
+     */
+    static int selectAaPlayPauseKeyCode(Boolean avOff, Boolean muted, boolean wantPlay) {
+        if (!wantPlay) {
+            return KEYCODE_HKMC_STEERING_MUTE;
+        }
+        if (Boolean.TRUE.equals(avOff)) {
+            return KEYCODE_HKMC_POWER_AVN;
+        }
+        if (Boolean.TRUE.equals(muted)) {
+            return KEYCODE_HKMC_STEERING_MUTE;
+        }
+        return KEYCODE_HKMC_POWER_AVN;
+    }
+
+    /**
+     * Injects a real key tap (ACTION_DOWN -> 35ms -> ACTION_UP) using synchronous
+     * INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH (2), falling back to /system/bin/input keyevent.
+     */
+    private boolean injectKeyTap(int keyCode) {
+        String via = "none";
+        try {
+            Class<?> imCls = Class.forName("android.hardware.input.InputManager");
+            Object im = imCls.getMethod("getInstance").invoke(null);
+            Method inject = imCls.getMethod("injectInputEvent", InputEvent.class, int.class);
+            long downMs = SystemClock.uptimeMillis();
+            KeyEvent down = new KeyEvent(downMs, downMs, KeyEvent.ACTION_DOWN, keyCode, 0, 0,
+                    KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);
+            Object a = inject.invoke(im, down, Integer.valueOf(2));
+            SystemClock.sleep(35L);
+            long upMs = SystemClock.uptimeMillis();
+            KeyEvent up = new KeyEvent(downMs, upMs, KeyEvent.ACTION_UP, keyCode, 0, 0,
+                    KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);
+            Object b = inject.invoke(im, up, Integer.valueOf(2));
+            if (Boolean.TRUE.equals(a) && Boolean.TRUE.equals(b)) {
+                via = "IM-sync";
+                lastMediaCmdDiag = "key=" + keyCode + " via=" + via + " ok=true";
+                System.out.println("[SideWidgetDaemon] " + lastMediaCmdDiag);
+                return true;
+            }
+            via = "IM-ret(" + a + "/" + b + ")";
+        } catch (Throwable t) {
+            via = "IM-err(" + t.getClass().getSimpleName() + ")";
+        }
+        try {
+            Process p = Runtime.getRuntime().exec(new String[] { "/system/bin/input", "keyevent", String.valueOf(keyCode) });
+            boolean ok = p.waitFor() == 0;
+            lastMediaCmdDiag = "key=" + keyCode + " via=" + via + "+input ok=" + ok;
+            System.out.println("[SideWidgetDaemon] " + lastMediaCmdDiag);
+            return ok;
+        } catch (Throwable t) {
+            lastMediaCmdDiag = "key=" + keyCode + " via=" + via + "+err(" + t.getClass().getSimpleName() + ")";
+            System.out.println("[SideWidgetDaemon] " + lastMediaCmdDiag);
+            return false;
         }
     }
 
@@ -736,15 +936,20 @@ final class VehicleBridge {
     }
 
     private boolean isSeatTwoStep(String seat) {
-        boolean drv = "driver".equals(seat);
-        Boolean cached = drv ? cachedDrvTwoStep : cachedAstTwoStep;
+        Boolean cached = "driver".equals(seat) ? cachedDrvTwoStep
+                : ("passenger".equals(seat) ? cachedAstTwoStep
+                : ("rear_left".equals(seat) ? cachedRlTwoStep : cachedRrTwoStep));
         if (cached != null) return cached.booleanValue();
-        String optMethod = drv ? "getDrvSeatHeatOption" : "getAstSeatHeatOption";
+        String optMethod = "driver".equals(seat) ? "getDrvSeatHeatOption"
+                : ("passenger".equals(seat) ? "getAstSeatHeatOption"
+                : ("rear_left".equals(seat) ? "getRLSeatHeatOption" : "getRRSeatHeatOption"));
         Integer opt = callIntNoArg(SVC_BCM, IFACE_BCM, optMethod, false);
         if (opt != null && opt >= 0) {
             boolean two = (opt.intValue() == 1);
-            if (drv) cachedDrvTwoStep = Boolean.valueOf(two);
-            else cachedAstTwoStep = Boolean.valueOf(two);
+            if ("driver".equals(seat)) cachedDrvTwoStep = Boolean.valueOf(two);
+            else if ("passenger".equals(seat)) cachedAstTwoStep = Boolean.valueOf(two);
+            else if ("rear_left".equals(seat)) cachedRlTwoStep = Boolean.valueOf(two);
+            else cachedRrTwoStep = Boolean.valueOf(two);
             return two;
         }
         return false;
@@ -783,26 +988,36 @@ final class VehicleBridge {
 
     private CommandReply setSeatClimate(String seatName, boolean heat, int level, boolean twoStep) {
         boolean drv = "driver".equals(seatName);
+        boolean pass = "passenger".equals(seatName);
+        boolean rl = "rear_left".equals(seatName);
         int clamped = Math.max(0, Math.min(twoStep && heat ? 2 : 3, level));
-        String role = (drv ? "운전석 " : "조수석 ") + (heat ? "열선 " : "통풍 ");
+        String role = (drv ? "운전석 " : (pass ? "조수석 " : (rl ? "뒷좌석 좌 " : "뒷좌석 우 ")))
+                + (heat ? "열선 " : "통풍 ");
         String label = role + (clamped == 0 ? "OFF" : (clamped + "단"));
         String key = (heat ? "seat_heat." : "seat_vent.") + seatName;
         int oemCode = encodeSeatCode(heat, clamped, twoStep);
 
+        String usmMethod = drv ? "setFrontSeatHeatDrvStep"
+                : (pass ? "setFrontSeatHeatAstStep"
+                : (rl ? "setRearSeatHeatLeftStep" : "setRearSeatHeatRightStep"));
+        String vrMethod = drv ? "set_FLSeatHeatVRcmd_Cmd_AVN"
+                : (pass ? "set_FRSeatHeatVRcmd_Cmd_AVN"
+                : (rl ? "set_RLSeatHeatVRcmd_Cmd_AVN" : "set_RRSeatHeatVRcmd_Cmd_AVN"));
+        String stateMethod = drv ? "getDrvSeatHeatState"
+                : (pass ? "getAstSeatHeatState"
+                : (rl ? "getRLSeatHeatState" : "getRRSeatHeatState"));
+
         boolean ok;
         String usedBackend;
         if (detectUsmSeatBackend()) {
-            String usmMethod = drv ? "setFrontSeatHeatDrvStep" : "setFrontSeatHeatAstStep";
             ok = callIntWrite1(SVC_USM, IFACE_USM, usmMethod, oemCode);
             usedBackend = "USM";
         } else {
-            // B-CAN seat control: try IVRService front-seat command first, then verify / fallback to IBCMService
-            String vrMethod = drv ? "set_FLSeatHeatVRcmd_Cmd_AVN" : "set_FRSeatHeatVRcmd_Cmd_AVN";
+            // B-CAN seat control: try IVRService command first, then verify / fallback to IBCMService 4-seat write
             boolean vrOk = callIntWrite1(SVC_VR, IFACE_VR, vrMethod, oemCode);
             boolean needBcmFallback = !vrOk;
             if (vrOk) {
                 SystemClock.sleep(110L);
-                String stateMethod = drv ? "getDrvSeatHeatState" : "getAstSeatHeatState";
                 Integer rb = callIntNoArg(SVC_BCM, IFACE_BCM, stateMethod, false);
                 if (isValidSeatState(rb) && rb.intValue() != oemCode) {
                     needBcmFallback = true;
@@ -810,7 +1025,10 @@ final class VehicleBridge {
             }
             if (needBcmFallback) {
                 boolean bcmOk = callIntWrite4(SVC_BCM, IFACE_BCM, "requestSeatHeaterVentInfo",
-                        drv ? oemCode : -1, drv ? -1 : oemCode, -1, -1);
+                        drv ? oemCode : -1,
+                        pass ? oemCode : -1,
+                        rl ? oemCode : -1,
+                        (!drv && !pass && !rl) ? oemCode : -1);
                 ok = vrOk || bcmOk;
                 usedBackend = vrOk ? (bcmOk ? "VR+BCM" : "VR") : (bcmOk ? "BCM" : "BCM-fail");
             } else {
@@ -819,7 +1037,6 @@ final class VehicleBridge {
             }
             if (!ok) {
                 // Last-resort fallback to USM if neither VR nor BCM accepted the command
-                String usmMethod = drv ? "setFrontSeatHeatDrvStep" : "setFrontSeatHeatAstStep";
                 ok = callIntWrite1(SVC_USM, IFACE_USM, usmMethod, oemCode);
                 if (ok) usedBackend = "USM-fb";
             }
@@ -889,6 +1106,10 @@ final class VehicleBridge {
                                 data.enforceInterface(IFACE_BCM_LISTENER);
                                 bcmSeatHeatDrv = data.readInt();
                                 bcmSeatHeatAst = data.readInt();
+                                if (data.dataAvail() >= 8) {
+                                    bcmSeatHeatRl = data.readInt();
+                                    bcmSeatHeatRr = data.readInt();
+                                }
                                 notifyWake();
                             } else if (code == txBcmSeatVent) {
                                 data.enforceInterface(IFACE_BCM_LISTENER);

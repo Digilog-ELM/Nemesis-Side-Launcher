@@ -126,6 +126,8 @@ final class AppLang {
         if ("seat_heat_passenger".equals(id)) return ko ? "조수석 열선" : "Pass. Heat";
         if ("seat_vent_driver".equals(id)) return ko ? "운전석 통풍" : "Drv. Vent";
         if ("seat_vent_passenger".equals(id)) return ko ? "조수석 통풍" : "Pass. Vent";
+        if ("seat_heat_rear_left".equals(id)) return ko ? "뒷좌석 좌 열선" : "Rear L Heat";
+        if ("seat_heat_rear_right".equals(id)) return ko ? "뒷좌석 우 열선" : "Rear R Heat";
         if ("front_defrost".equals(id)) return ko ? "앞유리 성에" : "Front Defrost";
         if ("recirc".equals(id)) return ko ? "내기 순환" : "Recirc";
         if ("door_lock".equals(id)) return ko ? "도어 잠금" : "Door Lock";
@@ -160,15 +162,41 @@ final class AppLang {
         }
     }
 
+    static String mediaSourceLabel(String source, boolean ko) {
+        if ("aa".equals(source)) return ko ? "안드로이드 오토" : "Android Auto";
+        if ("carplay".equals(source)) return ko ? "애플 카플레이" : "Apple CarPlay";
+        if ("projection".equals(source)) return ko ? "폰 프로젝션" : "Phone Projection";
+        if ("bt".equals(source)) return ko ? "블루투스 오디오" : "Bluetooth Audio";
+        if ("usb".equals(source)) return ko ? "USB 음악" : "USB Music";
+        if ("radio".equals(source)) return ko ? "FM / AM 라디오" : "FM / AM Radio";
+        return ko ? "폰 프로젝션" : "Phone Projection";
+    }
+
+    static String mediaPickerLabel(String choice, boolean ko) {
+        if ("projection".equals(choice)) return ko ? "폰 프로젝션" : "Phone Projection";
+        if ("bt".equals(choice)) return ko ? "블루투스 오디오" : "Bluetooth Audio";
+        if ("radio".equals(choice)) return ko ? "FM / AM 라디오" : "FM / AM Radio";
+        if ("usb".equals(choice)) return ko ? "USB 음악" : "USB Music";
+        return mediaSourceLabel(choice, ko);
+    }
+
+    static String mediaPickerSubtitle(String choice, boolean ko) {
+        if ("projection".equals(choice)) return ko ? "AA / CarPlay 자동" : "AA / CarPlay Auto";
+        if ("bt".equals(choice)) return ko ? "블루투스 스트리밍" : "BT Streaming";
+        if ("radio".equals(choice)) return ko ? "순정 튜너" : "Stock Tuner";
+        if ("usb".equals(choice)) return ko ? "USB 메모리" : "USB Storage";
+        return "";
+    }
+
     static String localizeToastMessage(String msg, boolean ko) {
         if (msg == null || msg.isEmpty() || ko) return msg == null ? "" : msg;
-        if (msg.contains("허용")) return "Allow SideLauncher in the HMG-API prompt or Settings > Vehicle";
         if (msg.contains("DATC")) return "DATC command failed";
         if (msg.contains("VRService")) return "VRService command failed";
         if (msg.contains("BCM")) return "BCM command failed";
         if (msg.contains("핸들 열선")) return "Steering wheel heat command failed";
         if (msg.contains("시트 열선")) return "Seat heater command failed";
         if (msg.contains("시트 통풍")) return "Seat ventilation command failed";
+        if (msg.contains("오디오")) return "Audio control failed";
         return msg;
     }
 }

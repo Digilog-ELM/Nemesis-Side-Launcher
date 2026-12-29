@@ -44,32 +44,38 @@ final class ShortcutsPageView extends View {
             "seat_heat_driver", "seat_heat_passenger"
     };
 
+    static final int LED_AMBER = 0;
+    static final int LED_RED = 1;
+    static final int LED_BLUE = 2;
+
     private static final class ShortcutSpec {
         final String id;
         final String command;
         final boolean level3;
-        final boolean cyanLed;
+        final int ledMode;
 
-        ShortcutSpec(String id, String command, boolean level3, boolean cyanLed) {
+        ShortcutSpec(String id, String command, boolean level3, int ledMode) {
             this.id = id;
             this.command = command;
             this.level3 = level3;
-            this.cyanLed = cyanLed;
+            this.ledMode = ledMode;
         }
     }
 
     private static final ShortcutSpec[] CATALOG = {
-            new ShortcutSpec("climate", SideWidgetProtocol.CMD_CLIMATE_TOGGLE, false, false),
-            new ShortcutSpec("ac", SideWidgetProtocol.CMD_AC_TOGGLE, false, false),
-            new ShortcutSpec("wheel_heat", SideWidgetProtocol.CMD_WHEEL_HEAT_TOGGLE, false, false),
-            new ShortcutSpec("rear_defrost", SideWidgetProtocol.CMD_REAR_DEFROST_TOGGLE, false, false),
-            new ShortcutSpec("seat_heat_driver", SideWidgetProtocol.CMD_SEAT_HEAT_DRV_CYCLE, true, false),
-            new ShortcutSpec("seat_heat_passenger", SideWidgetProtocol.CMD_SEAT_HEAT_PASS_CYCLE, true, false),
-            new ShortcutSpec("seat_vent_driver", SideWidgetProtocol.CMD_SEAT_VENT_DRV_CYCLE, true, true),
-            new ShortcutSpec("seat_vent_passenger", SideWidgetProtocol.CMD_SEAT_VENT_PASS_CYCLE, true, true),
-            new ShortcutSpec("front_defrost", SideWidgetProtocol.CMD_FRONT_DEFROST_TOGGLE, false, false),
-            new ShortcutSpec("recirc", SideWidgetProtocol.CMD_RECIRC_TOGGLE, false, false),
-            new ShortcutSpec("door_lock", SideWidgetProtocol.CMD_DOOR_LOCK_TOGGLE, false, false)
+            new ShortcutSpec("climate", SideWidgetProtocol.CMD_CLIMATE_TOGGLE, false, LED_AMBER),
+            new ShortcutSpec("ac", SideWidgetProtocol.CMD_AC_TOGGLE, false, LED_AMBER),
+            new ShortcutSpec("wheel_heat", SideWidgetProtocol.CMD_WHEEL_HEAT_TOGGLE, false, LED_RED),
+            new ShortcutSpec("rear_defrost", SideWidgetProtocol.CMD_REAR_DEFROST_TOGGLE, false, LED_AMBER),
+            new ShortcutSpec("seat_heat_driver", SideWidgetProtocol.CMD_SEAT_HEAT_DRV_CYCLE, true, LED_RED),
+            new ShortcutSpec("seat_heat_passenger", SideWidgetProtocol.CMD_SEAT_HEAT_PASS_CYCLE, true, LED_RED),
+            new ShortcutSpec("seat_vent_driver", SideWidgetProtocol.CMD_SEAT_VENT_DRV_CYCLE, true, LED_BLUE),
+            new ShortcutSpec("seat_vent_passenger", SideWidgetProtocol.CMD_SEAT_VENT_PASS_CYCLE, true, LED_BLUE),
+            new ShortcutSpec("seat_heat_rear_left", SideWidgetProtocol.CMD_SEAT_HEAT_RL_CYCLE, true, LED_RED),
+            new ShortcutSpec("seat_heat_rear_right", SideWidgetProtocol.CMD_SEAT_HEAT_RR_CYCLE, true, LED_RED),
+            new ShortcutSpec("front_defrost", SideWidgetProtocol.CMD_FRONT_DEFROST_TOGGLE, false, LED_AMBER),
+            new ShortcutSpec("recirc", SideWidgetProtocol.CMD_RECIRC_TOGGLE, false, LED_AMBER),
+            new ShortcutSpec("door_lock", SideWidgetProtocol.CMD_DOOR_LOCK_TOGGLE, false, LED_AMBER)
     };
 
     private static final Map<String, ShortcutSpec> CATALOG_MAP = new HashMap<String, ShortcutSpec>();
@@ -79,10 +85,18 @@ final class ShortcutsPageView extends View {
         }
     }
 
+    static int ledModeForShortcut(String id) {
+        ShortcutSpec s = CATALOG_MAP.get(id);
+        return s != null ? s.ledMode : LED_AMBER;
+    }
+
     private static final int LED_AMBER_ON = 0xFFFFA126;
     private static final int LED_AMBER_OFF = 0xFF2E2419;
-    private static final int LED_CYAN_ON = 0xFF38BDF8;
-    private static final int LED_CYAN_OFF = 0xFF172834;
+    private static final int LED_RED_ON = 0xFFFF3B3B;
+    private static final int LED_RED_OFF = 0xFF34181A;
+    private static final int LED_BLUE_ON = 0xFF2E9BFF;
+    private static final int LED_BLUE_OFF = 0xFF132436;
+    private static final int ICON_OEM_WHITE = 0xFFE8EDF2;
     private static final int BORDER_ON = 0xFFE8EDF2;
     private static final int BORDER_OFF = 0xFF232A32;
 
@@ -363,6 +377,8 @@ final class ShortcutsPageView extends View {
         changed |= putState("seat_heat_passenger", clamp(parseInt(values.get("seat_heat.passenger"), 0), 0, 3));
         changed |= putState("seat_vent_driver", clamp(parseInt(values.get("seat_vent.driver"), 0), 0, 3));
         changed |= putState("seat_vent_passenger", clamp(parseInt(values.get("seat_vent.passenger"), 0), 0, 3));
+        changed |= putState("seat_heat_rear_left", clamp(parseInt(values.get("seat_heat.rear_left"), 0), 0, 3));
+        changed |= putState("seat_heat_rear_right", clamp(parseInt(values.get("seat_heat.rear_right"), 0), 0, 3));
         changed |= putState("front_defrost", "1".equals(values.get("climate.front_defrost")) ? 1 : 0);
         changed |= putState("recirc", "1".equals(values.get("climate.recirc")) ? 1 : 0);
         changed |= putState("door_lock", "1".equals(values.get("door.lock_state")) ? 1 : 0);
@@ -625,14 +641,14 @@ final class ShortcutsPageView extends View {
             float totalW = segW * 3f + gap * 2f;
             float x0 = r.centerX() - totalW * 0.5f;
             for (int k = 0; k < 3; k++) {
-                drawLed(canvas, x0 + k * (segW + gap), ledY, segW, segH, val >= (k + 1), spec.cyanLed);
+                drawLed(canvas, x0 + k * (segW + gap), ledY, segW, segH, val >= (k + 1), spec.ledMode);
             }
         } else {
-            drawLed(canvas, r.centerX() - 19f, ledY, 38f, 6f, active, spec.cyanLed);
+            drawLed(canvas, r.centerX() - 19f, ledY, 38f, 6f, active, spec.ledMode);
         }
 
         float iconCenterY = r.top + r.height() * 0.50f;
-        drawIcon(canvas, id, r.centerX(), iconCenterY, 72f, active);
+        drawIcon(canvas, id, r.centerX(), iconCenterY, 74f, active, true);
 
         String title = AppLang.shortcutTitle(id, korean);
         float lblSize = 21f;
@@ -649,114 +665,101 @@ final class ShortcutsPageView extends View {
         canvas.restore();
     }
 
-    private void drawLed(Canvas canvas, float x, float y, float w, float h, boolean on, boolean cyan) {
+    private void drawLed(Canvas canvas, float x, float y, float w, float h, boolean on, int ledMode) {
+        int onColor;
+        int offColor;
+        int outerGlow;
+        int innerGlow;
+        if (ledMode == LED_RED) {
+            onColor = LED_RED_ON;
+            offColor = LED_RED_OFF;
+            outerGlow = 0x36FF2B3A;
+            innerGlow = 0x68FF4048;
+        } else if (ledMode == LED_BLUE) {
+            onColor = LED_BLUE_ON;
+            offColor = LED_BLUE_OFF;
+            outerGlow = 0x362E9BFF;
+            innerGlow = 0x683CA8FF;
+        } else {
+            onColor = LED_AMBER_ON;
+            offColor = LED_AMBER_OFF;
+            outerGlow = 0x28FF8C14;
+            innerGlow = 0x55FF961E;
+        }
         if (on) {
-            glowPaint.setColor(cyan ? 0x2E38BDF8 : 0x28FF8C14);
+            glowPaint.setColor(outerGlow);
             tmpRect.set(x - 8f, y - 6f, x + w + 8f, y + h + 6f);
             canvas.drawRoundRect(tmpRect, 9f, 9f, glowPaint);
 
-            glowPaint.setColor(cyan ? 0x5C38BDF8 : 0x55FF961E);
+            glowPaint.setColor(innerGlow);
             tmpRect.set(x - 4f, y - 3f, x + w + 4f, y + h + 3f);
             canvas.drawRoundRect(tmpRect, 6f, 6f, glowPaint);
         }
         fillPaint.setShader(null);
-        fillPaint.setColor(on ? (cyan ? LED_CYAN_ON : LED_AMBER_ON) : (cyan ? LED_CYAN_OFF : LED_AMBER_OFF));
+        fillPaint.setColor(on ? onColor : offColor);
         tmpRect.set(x, y, x + w, y + h);
         canvas.drawRoundRect(tmpRect, 3f, 3f, fillPaint);
     }
 
-    private void drawIcon(Canvas canvas, String id, float cx, float cy, float sizePx, boolean activeState) {
+    private void drawIcon(Canvas canvas, String id, float cx, float cy, float sizePx, boolean activeState, boolean tintActive) {
         if ("ac".equals(id)) {
-            acTextPaint.setTextSize(sizePx * 0.72f);
+            acTextPaint.setColor(ICON_OEM_WHITE);
+            acTextPaint.setTextSize(sizePx * 0.62f);
             canvas.drawText("A/C", cx, centerBaseline(acTextPaint, cy + 1f), acTextPaint);
             return;
         }
 
+        // Keep ALL icon strokes crisp OEM white; only the top LED bars show red (heat) / blue (vent) / amber.
         float scale = sizePx / 48f;
         canvas.save();
         canvas.translate(cx - sizePx * 0.5f, cy - sizePx * 0.5f);
         canvas.scale(scale, scale);
-        iconPaint.setColor(0xFFE8EDF2);
-        iconPaint.setStrokeWidth(2.4f);
+        iconPaint.setColor(ICON_OEM_WHITE);
+        iconFillPaint.setColor(ICON_OEM_WHITE);
+        iconPaint.setStrokeWidth(2.35f);
 
         if ("climate".equals(id)) {
-            canvas.drawCircle(24f, 24f, 3.2f, iconPaint);
-            for (int rDeg = 0; rDeg < 360; rDeg += 120) {
-                canvas.save();
-                canvas.rotate(rDeg, 24f, 24f);
-                tmpPath.reset();
-                tmpPath.moveTo(24f, 20.8f);
-                tmpPath.cubicTo(22f, 14f, 23.5f, 7f, 29f, 7f);
-                tmpPath.cubicTo(33.5f, 7f, 34.5f, 12f, 31.5f, 15.5f);
-                tmpPath.cubicTo(29.5f, 17.9f, 26.9f, 19.5f, 24f, 20.8f);
-                tmpPath.close();
-                canvas.drawPath(tmpPath, iconPaint);
-                canvas.restore();
-            }
+            // OEM 4-blade rounded teardrop pinwheel fan
+            drawOemFourBladeFan(canvas, 24f, 24f, 16.5f);
         } else if ("wheel_heat".equals(id)) {
-            canvas.drawCircle(24f, 31f, 12f, iconPaint);
-            canvas.drawCircle(24f, 31f, 3.5f, iconPaint);
-            canvas.drawLine(12f, 31f, 20.5f, 31f, iconPaint);
-            canvas.drawLine(27.5f, 31f, 36f, 31f, iconPaint);
-            canvas.drawLine(24f, 34.5f, 24f, 43f, iconPaint);
-            for (float wx : new float[] { 18f, 24f, 30f }) {
-                drawHeatWave2(canvas, wx, 15.5f, 4.5f);
+            // OEM steering wheel + 3 upward wavy heat arrows
+            canvas.drawCircle(24f, 30.5f, 11.5f, iconPaint);
+            canvas.drawCircle(24f, 30.5f, 3.2f, iconPaint);
+            canvas.drawLine(12.8f, 30.5f, 20.8f, 30.5f, iconPaint);
+            canvas.drawLine(27.2f, 30.5f, 35.2f, 30.5f, iconPaint);
+            canvas.drawLine(24f, 33.7f, 24f, 41.8f, iconPaint);
+            for (float wx : new float[] { 17.5f, 24f, 30.5f }) {
+                drawOemWaveArrow(canvas, wx, 17f, 6.5f, 1.3f);
             }
         } else if ("rear_defrost".equals(id)) {
-            tmpRect.set(6f, 9f, 42f, 39f);
-            canvas.drawRoundRect(tmpRect, 5f, 5f, iconPaint);
-            for (float wx : new float[] { 16f, 24f, 32f }) {
-                tmpPath.reset();
-                tmpPath.moveTo(wx, 34f);
-                tmpPath.cubicTo(wx - 1.6f, 32.2f, wx - 1.6f, 30.3f, wx, 28.5f);
-                tmpPath.cubicTo(wx + 1.6f, 26.7f, wx + 1.6f, 24.8f, wx, 23f);
-                tmpPath.cubicTo(wx - 1.2f, 21.7f, wx - 1.4f, 20.4f, wx - 0.6f, 19.1f);
-                canvas.drawPath(tmpPath, iconPaint);
-                tmpPath.reset();
-                tmpPath.moveTo(wx - 2.2f, 19.8f);
-                tmpPath.lineTo(wx, 17f);
-                tmpPath.lineTo(wx + 2.2f, 19.8f);
-                canvas.drawPath(tmpPath, iconPaint);
+            // OEM rounded rectangular rear glass + 3 wavy upward arrows rising through bottom edge
+            tmpRect.set(6.5f, 11.5f, 41.5f, 31.5f);
+            canvas.drawRoundRect(tmpRect, 3.8f, 3.8f, iconPaint);
+            for (float wx : new float[] { 16.5f, 24f, 31.5f }) {
+                drawOemWaveArrow(canvas, wx, 39.5f, 17.5f, 1.45f);
             }
         } else if ("seat_heat_driver".equals(id) || "seat_heat_passenger".equals(id)) {
-            drawSeatHeaterIcon(canvas, "seat_heat_passenger".equals(id));
+            drawSeatHeaterIcon(canvas, "seat_heat_passenger".equals(id), false);
+        } else if ("seat_heat_rear_left".equals(id) || "seat_heat_rear_right".equals(id)) {
+            drawSeatHeaterIcon(canvas, "seat_heat_rear_right".equals(id), true);
         } else if ("seat_vent_driver".equals(id) || "seat_vent_passenger".equals(id)) {
             drawSeatVentIcon(canvas, "seat_vent_passenger".equals(id));
         } else if ("front_defrost".equals(id)) {
+            // OEM fan-shaped curved windshield + 3 wavy upward arrows rising through bottom edge
             tmpPath.reset();
-            tmpPath.moveTo(6f, 33f);
-            tmpPath.lineTo(12f, 12f);
-            tmpPath.quadTo(24f, 8f, 36f, 12f);
-            tmpPath.lineTo(42f, 33f);
-            tmpPath.quadTo(24f, 28f, 6f, 33f);
+            tmpPath.moveTo(9.5f, 29.5f);
+            tmpPath.lineTo(4.8f, 14.5f);
+            tmpPath.quadTo(24f, 6.2f, 43.2f, 14.5f);
+            tmpPath.lineTo(38.5f, 29.5f);
+            tmpPath.quadTo(24f, 23.8f, 9.5f, 29.5f);
             tmpPath.close();
             canvas.drawPath(tmpPath, iconPaint);
-            for (float wx : new float[] { 16f, 24f, 32f }) {
-                tmpPath.reset();
-                tmpPath.moveTo(wx, 38f);
-                tmpPath.cubicTo(wx - 1.6f, 35f, wx - 1.6f, 32f, wx, 29f);
-                tmpPath.cubicTo(wx + 1.6f, 26f, wx + 1.6f, 23f, wx, 20f);
-                canvas.drawPath(tmpPath, iconPaint);
-                tmpPath.reset();
-                tmpPath.moveTo(wx - 2.3f, 21.5f);
-                tmpPath.lineTo(wx, 18f);
-                tmpPath.lineTo(wx + 2.3f, 21.5f);
-                canvas.drawPath(tmpPath, iconPaint);
+            for (float wx : new float[] { 16.5f, 24f, 31.5f }) {
+                drawOemWaveArrow(canvas, wx, 39.5f, 17.5f, 1.45f);
             }
         } else if ("recirc".equals(id)) {
-            iconPaint.setStrokeWidth(2.8f);
-            tmpPath.reset();
-            tmpPath.moveTo(10f, 17f);
-            tmpPath.lineTo(29f, 17f);
-            tmpRect.set(21.5f, 17f, 36.5f, 32f);
-            tmpPath.arcTo(tmpRect, -90f, 180f, false);
-            tmpPath.lineTo(12f, 32f);
-            canvas.drawPath(tmpPath, iconPaint);
-            tmpPath.reset();
-            tmpPath.moveTo(18.5f, 26.5f);
-            tmpPath.lineTo(11.5f, 32f);
-            tmpPath.lineTo(18.5f, 37.5f);
-            canvas.drawPath(tmpPath, iconPaint);
+            // OEM side-profile car silhouette + interior U-turn recirculation arrow
+            drawOemRecircCarIcon(canvas);
         } else if ("door_lock".equals(id)) {
             tmpPath.reset();
             if (activeState) {
@@ -782,62 +785,143 @@ final class ShortcutsPageView extends View {
         canvas.restore();
     }
 
-    private void drawHeatWave2(Canvas canvas, float x, float yStart, float segH) {
+    /** OEM 4-blade curved teardrop pinwheel fan matching the factory climate & seat ventilation icons. */
+    private void drawOemFourBladeFan(Canvas canvas, float cx, float cy, float radius) {
+        float s = radius / 16.5f;
+        canvas.save();
+        canvas.translate(cx, cy);
+        canvas.scale(s, s);
+        canvas.drawCircle(0f, 0f, 2.6f, iconPaint);
+        for (int deg = 0; deg < 360; deg += 90) {
+            canvas.save();
+            canvas.rotate(deg);
+            tmpPath.reset();
+            tmpPath.moveTo(0f, -2.8f);
+            tmpPath.cubicTo(-4.8f, -6.5f, -5.2f, -14.8f, 1.2f, -15.8f);
+            tmpPath.cubicTo(6.6f, -16.4f, 7.6f, -9.8f, 4.0f, -5.2f);
+            tmpPath.cubicTo(2.6f, -3.5f, 1.4f, -2.6f, 0f, -2.8f);
+            tmpPath.close();
+            canvas.drawPath(tmpPath, iconPaint);
+            canvas.restore();
+        }
+        canvas.restore();
+    }
+
+    /** OEM upward wavy arrow used on seat heat, front/rear defrost, and steering heat icons. */
+    private void drawOemWaveArrow(Canvas canvas, float x, float yBottom, float yTop, float amp) {
+        float span = yBottom - yTop;
+        float stemTop = yTop + 2.4f;
+        float sSpan = yBottom - stemTop;
         tmpPath.reset();
-        tmpPath.moveTo(x, yStart);
-        tmpPath.cubicTo(x - 1.5f, yStart - segH * 0.33f, x - 1.5f, yStart - segH * 0.66f, x, yStart - segH);
-        tmpPath.cubicTo(x + 1.5f, yStart - segH * 1.33f, x + 1.5f, yStart - segH * 1.66f, x, yStart - segH * 2f);
+        tmpPath.moveTo(x, yBottom);
+        tmpPath.cubicTo(
+                x - amp, yBottom - sSpan * 0.25f,
+                x - amp, yBottom - sSpan * 0.42f,
+                x, yBottom - sSpan * 0.54f);
+        tmpPath.cubicTo(
+                x + amp, yBottom - sSpan * 0.68f,
+                x + amp, yBottom - sSpan * 0.85f,
+                x, stemTop);
+        canvas.drawPath(tmpPath, iconPaint);
+
+        // Crisp OEM chevron arrowhead
+        float hw = span > 15f ? 2.15f : 1.75f;
+        float hh = span > 15f ? 2.85f : 2.3f;
+        tmpPath.reset();
+        tmpPath.moveTo(x - hw, yTop + hh);
+        tmpPath.lineTo(x, yTop);
+        tmpPath.lineTo(x + hw, yTop + hh);
         canvas.drawPath(tmpPath, iconPaint);
     }
 
-    private void drawSeatOutline(Canvas canvas, boolean mirrored) {
+    /** OEM closed hollow angled bucket seat outline (driver facing right; passenger mirrored left). */
+    private void drawOemSeatOutline(Canvas canvas, boolean mirrored) {
         if (mirrored) {
             canvas.translate(48f, 0f);
             canvas.scale(-1f, 1f);
         }
         tmpPath.reset();
-        tmpPath.moveTo(15f, 6.5f);
-        tmpPath.cubicTo(12.8f, 6.5f, 11.6f, 8.3f, 12.1f, 10.5f);
-        tmpPath.lineTo(16.5f, 30f);
-        tmpPath.cubicTo(16.8f, 31.3f, 17.9f, 32f, 19.2f, 32f);
-        tmpPath.lineTo(33f, 32f);
-        tmpPath.cubicTo(34.7f, 32f, 36f, 33.3f, 36f, 35f);
-        tmpPath.cubicTo(36f, 36.7f, 34.7f, 38f, 33f, 38f);
-        tmpPath.lineTo(19f, 38f);
+        // Start at top-left of reclined backrest, trace clockwise around hollow L-seat profile
+        tmpPath.moveTo(10.5f, 10.5f);
+        tmpPath.lineTo(15.2f, 10.5f);
+        tmpPath.lineTo(19.8f, 29.8f);
+        tmpPath.lineTo(38.5f, 29.8f);
+        tmpPath.lineTo(35.8f, 36.2f);
+        tmpPath.lineTo(15.6f, 36.2f);
+        tmpPath.close();
         canvas.drawPath(tmpPath, iconPaint);
-        canvas.drawLine(19f, 37.5f, 17f, 42.5f, iconPaint);
     }
 
-    private void drawSeatHeaterIcon(Canvas canvas, boolean mirrored) {
+    private void drawSeatHeaterIcon(Canvas canvas, boolean mirrored, boolean rearRow) {
         canvas.save();
-        drawSeatOutline(canvas, mirrored);
-        for (float wx : new float[] { 29f, 35f }) {
-            tmpPath.reset();
-            tmpPath.moveTo(wx, 24f);
-            tmpPath.cubicTo(wx - 1.5f, 22.5f, wx - 1.5f, 21f, wx, 19.5f);
-            tmpPath.cubicTo(wx + 1.5f, 18f, wx + 1.5f, 16.5f, wx, 15f);
-            tmpPath.cubicTo(wx - 1.5f, 13.5f, wx - 1.5f, 12f, wx, 10.5f);
-            canvas.drawPath(tmpPath, iconPaint);
+        drawOemSeatOutline(canvas, mirrored);
+        iconPaint.setStrokeWidth(2.05f);
+        for (float wx : new float[] { 23.0f, 28.5f, 34.0f }) {
+            drawOemWaveArrow(canvas, wx, 40.5f, 15.0f, 1.15f);
         }
         canvas.restore();
+        if (rearRow) {
+            // Subtle "2" row badge in upper corner (unmirrored so numeral always reads cleanly)
+            float bx = mirrored ? 10.5f : 37.5f;
+            acTextPaint.setColor(ICON_OEM_WHITE);
+            acTextPaint.setTextSize(11.5f);
+            canvas.drawText("2", bx, 12.5f, acTextPaint);
+        }
     }
 
     private void drawSeatVentIcon(Canvas canvas, boolean mirrored) {
         canvas.save();
-        drawSeatOutline(canvas, mirrored);
-        canvas.drawCircle(32f, 17f, 2.2f, iconPaint);
-        for (int deg = 0; deg < 360; deg += 120) {
-            canvas.save();
-            canvas.translate(32f, 17f);
-            canvas.rotate(deg);
-            tmpPath.reset();
-            tmpPath.moveTo(0f, -2.2f);
-            tmpPath.cubicTo(-2.5f, -6f, 0f, -9.5f, 3.5f, -8.5f);
-            tmpPath.cubicTo(6f, -7.5f, 5f, -3.5f, 1.5f, -1.8f);
-            canvas.drawPath(tmpPath, iconPaint);
-            canvas.restore();
-        }
+        drawOemSeatOutline(canvas, mirrored);
+        iconPaint.setStrokeWidth(2.05f);
+        // 4-blade OEM pinwheel nestled above cushion inside the bucket seat
+        drawOemFourBladeFan(canvas, 29.5f, 19.5f, 8.6f);
         canvas.restore();
+    }
+
+    /** OEM side-profile SUV/car silhouette with interior U-turn cabin recirculation arrow. */
+    private void drawOemRecircCarIcon(Canvas canvas) {
+        iconPaint.setStrokeWidth(2.25f);
+        // Car outer silhouette facing left
+        tmpPath.reset();
+        tmpPath.moveTo(14.8f, 33.5f);
+        tmpPath.lineTo(31.2f, 33.5f);
+        // Rear wheel arch cutout
+        tmpRect.set(31.2f, 29.9f, 38.4f, 37.1f);
+        tmpPath.arcTo(tmpRect, 180f, 180f, false);
+        tmpPath.lineTo(41.4f, 33.5f);
+        tmpPath.quadTo(43.2f, 33.2f, 43.0f, 29.2f);
+        tmpPath.lineTo(41.8f, 21.8f);
+        tmpPath.quadTo(41.0f, 16.0f, 35.8f, 15.6f);
+        tmpPath.lineTo(22.5f, 15.6f);
+        tmpPath.quadTo(19.2f, 15.6f, 16.2f, 19.2f);
+        tmpPath.lineTo(13.2f, 22.8f);
+        tmpPath.lineTo(7.4f, 24.4f);
+        tmpPath.quadTo(5.0f, 25.4f, 5.0f, 29.6f);
+        tmpPath.quadTo(5.0f, 33.5f, 7.6f, 33.5f);
+        // Front wheel arch cutout
+        tmpRect.set(7.6f, 29.9f, 14.8f, 37.1f);
+        tmpPath.arcTo(tmpRect, 180f, 180f, false);
+        canvas.drawPath(tmpPath, iconPaint);
+
+        // Front & rear wheel circles
+        canvas.drawCircle(11.2f, 33.5f, 2.3f, iconPaint);
+        canvas.drawCircle(34.8f, 33.5f, 2.3f, iconPaint);
+
+        // Interior U-turn recirculation arrow
+        iconPaint.setStrokeWidth(2.1f);
+        tmpPath.reset();
+        tmpPath.moveTo(20.0f, 22.2f);
+        tmpPath.lineTo(31.0f, 22.2f);
+        tmpRect.set(27.8f, 22.2f, 34.4f, 28.4f);
+        tmpPath.arcTo(tmpRect, -90f, 180f, false);
+        tmpPath.lineTo(20.4f, 28.4f);
+        canvas.drawPath(tmpPath, iconPaint);
+
+        tmpPath.reset();
+        tmpPath.moveTo(23.2f, 25.8f);
+        tmpPath.lineTo(19.6f, 28.4f);
+        tmpPath.lineTo(23.2f, 31.0f);
+        canvas.drawPath(tmpPath, iconPaint);
     }
 
     private void drawEditorPopup(Canvas canvas, float cx, float contentW, int fullW, int fullH) {
@@ -846,7 +930,7 @@ final class ShortcutsPageView extends View {
         canvas.drawRect(0f, 0f, fullW, fullH, fillPaint);
 
         float cardW = Math.min(508f, contentW - 24f);
-        float cardH = Math.min(612f, fullH - 36f);
+        float cardH = Math.min(642f, fullH - 26f);
         float left = cx - cardW * 0.5f;
         float top = (fullH - cardH) * 0.5f;
         editorCardRect.set(left, top, left + cardW, top + cardH);
@@ -862,24 +946,25 @@ final class ShortcutsPageView extends View {
         String title = korean
                 ? ((editorSlot + 1) + "번 숏컷 편집 (" + curTitle + ")")
                 : ("Edit Slot #" + (editorSlot + 1) + " (" + curTitle + ")");
-        canvas.drawText(title, cx, centerBaseline(editorTitlePaint, top + 34f), editorTitlePaint);
+        canvas.drawText(title, cx, centerBaseline(editorTitlePaint, top + 32f), editorTitlePaint);
 
         String subText = korean
-                ? "11개 기능 중 선택 · 배치된 항목을 누르면 자동으로 자리가 바뀝니다"
-                : "Pick from 11 controls · Tapping an active one swaps slots";
-        editorSubPaint.setTextSize(15f);
+                ? (CATALOG.length + "개 기능 중 선택 · 배치된 항목을 누르면 자동으로 자리가 바뀝니다")
+                : ("Pick from " + CATALOG.length + " controls · Tapping an active one swaps slots");
+        editorSubPaint.setTextSize(14.5f);
         float subW = editorSubPaint.measureText(subText);
         if (subW > cardW - 32f && subW > 0f) {
-            editorSubPaint.setTextSize(Math.max(12f, 15f * ((cardW - 32f) / subW)));
+            editorSubPaint.setTextSize(Math.max(12f, 14.5f * ((cardW - 32f) / subW)));
         }
-        canvas.drawText(subText, cx, centerBaseline(editorSubPaint, top + 62f), editorSubPaint);
+        canvas.drawText(subText, cx, centerBaseline(editorSubPaint, top + 58f), editorSubPaint);
 
-        float padX = 20f;
+        float padX = 18f;
         float gapX = 10f;
-        float gapY = 10f;
-        float gridTop = top + 84f;
+        float gapY = 8f;
+        float gridTop = top + 78f;
+        int rows = (CATALOG.length + 1) / 2;
         float btnW = (cardW - padX * 2f - gapX) * 0.5f;
-        float btnH = Math.min(66f, (cardH - 84f - 78f - gapY * 5f) / 6f);
+        float btnH = Math.min(60f, (cardH - 78f - 76f - gapY * (rows - 1)) / rows);
 
         for (int i = 0; i < CATALOG.length; i++) {
             ShortcutSpec opt = CATALOG[i];
@@ -899,7 +984,7 @@ final class ShortcutsPageView extends View {
             strokePaint.setColor(isCurrent ? accentColor : (isOtherSlot ? 0xFF3B4A5B : 0xFF252F3B));
             canvas.drawRoundRect(editorOptionRects[i], 14f, 14f, strokePaint);
 
-            drawIcon(canvas, opt.id, bx + 28f, by + btnH * 0.5f, 30f, true);
+            drawIcon(canvas, opt.id, bx + 28f, by + btnH * 0.5f, 30f, true, false);
 
             String tag = null;
             float tagReserve = 12f;

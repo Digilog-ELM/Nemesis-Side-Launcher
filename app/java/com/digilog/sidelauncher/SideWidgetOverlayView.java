@@ -11,16 +11,19 @@ import android.widget.LinearLayout;
 import java.util.Map;
 
 /**
- * Root 640x720 (or 560x720) overlay container combining the 3-page SidePagerView
- * and interactive bottom page indicator dots.
+ * Root 640x720 (or 560x720) overlay container combining the 4-page SidePagerView
+ * (1P Gauge, 2P Hybrid/Fuel, 3P Shortcuts, 4P Media) and interactive bottom page indicator dots.
  */
 final class SideWidgetOverlayView extends FrameLayout {
+    private static final int PAGE_COUNT = WidgetPrefs.PAGE_COUNT;
+
     private final WidgetPrefs prefs;
     private final SidePagerView pager;
     private final SpeedPageView speedPage;
     private final HybridPageView hybridPage;
     private final ShortcutsPageView shortcutsPage;
-    private final View[] dotPills = new View[3];
+    private final MediaPageView mediaPage;
+    private final View[] dotPills = new View[PAGE_COUNT];
     private final LinearLayout dotsContainer;
 
     private int currentAccentColor;
@@ -30,7 +33,9 @@ final class SideWidgetOverlayView extends FrameLayout {
     private long fastSpeedMs;
     private long fastRpmMs;
 
-    SideWidgetOverlayView(Context context, final WidgetPrefs prefs, ShortcutsPageView.OnShortcutClickListener shortcutListener) {
+    SideWidgetOverlayView(Context context, final WidgetPrefs prefs,
+                          ShortcutsPageView.OnShortcutClickListener shortcutListener,
+                          MediaPageView.OnMediaActionListener mediaListener) {
         super(context);
         this.prefs = prefs;
         setBackgroundColor(0xFF0A0D11);
@@ -91,24 +96,37 @@ final class SideWidgetOverlayView extends FrameLayout {
             }
         });
 
+        mediaPage = new MediaPageView(context);
+        mediaPage.setKorean(ko);
+        mediaPage.setFullscreenArt(prefs.isMediaFullscreenArt());
+        mediaPage.setOnMediaActionListener(mediaListener);
+        mediaPage.setOnFullscreenChangeListener(new MediaPageView.OnFullscreenChangeListener() {
+            @Override
+            public void onFullscreenChanged(boolean fullscreen) {
+                prefs.setMediaFullscreenArt(fullscreen);
+            }
+        });
+        mediaPage.updateSnapshot(MediaInfoStore.snapshot());
+
         pager.setSwipeBlocker(new SidePagerView.SwipeBlocker() {
             @Override
             public boolean isSwipeBlocked() {
-                return speedPage.isPaletteOpen() || shortcutsPage.isEditorOpen();
+                return speedPage.isPaletteOpen() || shortcutsPage.isEditorOpen() || mediaPage.isPickerOpen();
             }
         });
 
         pager.addPage(speedPage);
         pager.addPage(hybridPage);
         pager.addPage(shortcutsPage);
+        pager.addPage(mediaPage);
         addView(pager, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        // Bottom interactive page indicator dots (bottom 14px, 48x44 touch targets)
+        // Bottom interactive page indicator dots (bottom 14px, 42x44 touch targets x 4)
         dotsContainer = new LinearLayout(context);
         dotsContainer.setOrientation(LinearLayout.HORIZONTAL);
         dotsContainer.setGravity(Gravity.CENTER);
 
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < PAGE_COUNT; i++) {
             final int pageIndex = i;
             FrameLayout hitBox = new FrameLayout(context);
             hitBox.setClickable(true);
@@ -126,7 +144,7 @@ final class SideWidgetOverlayView extends FrameLayout {
             hitBox.addView(pill, pillLp);
             dotPills[i] = pill;
 
-            LinearLayout.LayoutParams hitLp = new LinearLayout.LayoutParams(48, 44);
+            LinearLayout.LayoutParams hitLp = new LinearLayout.LayoutParams(42, 44);
             dotsContainer.addView(hitBox, hitLp);
         }
 
@@ -142,6 +160,11 @@ final class SideWidgetOverlayView extends FrameLayout {
                 if (index != 2) shortcutsPage.closeEditor();
                 prefs.setLastPage(index);
                 updateDots(index);
+                if (index == 3) {
+                    MediaInfoStore.requestRefresh(getContext(), false);
+                }
+                MediaInfoStore.Snapshot s = MediaInfoStore.snapshot();
+                LiveAudioAnalyzer.update(index == 3, s.source, s.playing);
             }
         });
 
@@ -153,6 +176,7 @@ final class SideWidgetOverlayView extends FrameLayout {
         speedPage.setAccentColor(currentAccentColor);
         hybridPage.setAccentColor(currentAccentColor);
         shortcutsPage.setAccentColor(currentAccentColor);
+        mediaPage.setAccentColor(currentAccentColor);
 
         // Restore last viewed page immediately (no auto-return to page 1)
         int savedPage = prefs.getLastPage();
@@ -168,9 +192,11 @@ final class SideWidgetOverlayView extends FrameLayout {
         speedPage.setKorean(ko);
         hybridPage.setKorean(ko);
         shortcutsPage.setKorean(ko);
+        mediaPage.setKorean(ko);
         speedPage.setAccentColor(color);
         hybridPage.setAccentColor(color);
         shortcutsPage.setAccentColor(color);
+        mediaPage.setAccentColor(color);
         speedPage.setAccentSelectionState(prefs.getAccentIndex(), prefs.isSyncDriveAccent());
         speedPage.setStyle(prefs.getSpeedStyle(), false);
         speedPage.setMode(prefs.getSpeedMode(), false);
@@ -180,6 +206,14 @@ final class SideWidgetOverlayView extends FrameLayout {
         updateDots(pager.getCurrentPage());
     }
 
+    void updateMedia(MediaInfoStore.Snapshot snapshot) {
+        mediaPage.updateSnapshot(snapshot);
+    }
+
+    void updateEqLevels(float[] levels, boolean live) {
+        mediaPage.updateEqLevels(levels, live);
+    }
+
     private void updateDotsPadding(int widthPx) {
         // Center dots within the safe content area (avoiding 80px handle tab on 640px mode)
         int padRight = widthPx >= 600 ? 56 : 0;
@@ -187,7 +221,7 @@ final class SideWidgetOverlayView extends FrameLayout {
     }
 
     private void updateDots(int activeIdx) {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < PAGE_COUNT; i++) {
             boolean active = (i == activeIdx);
             View pill = dotPills[i];
             LayoutParams lp = (LayoutParams) pill.getLayoutParams();
@@ -206,6 +240,10 @@ final class SideWidgetOverlayView extends FrameLayout {
 
     boolean isGaugePage() {
         return pager.getCurrentPage() == 0;
+    }
+
+    boolean isMediaPage() {
+        return pager.getCurrentPage() == 3;
     }
 
     boolean needsRpm() {
@@ -305,6 +343,7 @@ final class SideWidgetOverlayView extends FrameLayout {
             speedPage.setAccentColor(accent);
             hybridPage.setAccentColor(accent);
             shortcutsPage.setAccentColor(accent);
+            mediaPage.setAccentColor(accent);
             updateDots(pager.getCurrentPage());
         }
 

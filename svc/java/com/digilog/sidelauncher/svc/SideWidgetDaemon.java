@@ -32,13 +32,14 @@ import java.util.concurrent.Executors;
  *  - Signals SideWidgetService to show/hide the right-hand overlay
  */
 public final class SideWidgetDaemon implements SplitScreenLogTail.Listener, VehicleBridge.CallbackWakeListener {
-    static final int EXPECTED_APP_VERSION_CODE = 15;
+    static final int EXPECTED_APP_VERSION_CODE = 20;
     private static final String DEFAULT_PKG_DIR = "/data/nemesis/apps/digilog.side-launcher";
     private static final long FAST_POLL_MS = 150L;
     private static final long EXT_POLL_MS = 300L;
     private static final long STATE_WATCH_MS = 200L;
     private static final long DEMAND_WINDOW_MS = 5000L;
     private static final long IDLE_SLEEP_MS = 1500L;
+    private static final long REAR_CLEAR_GRACE_MS = 5000L;
 
     private static final String[] USB_ROOTS = {
             "/storage/usb0", "/storage/usb1", "/storage/usb2", "/mnt/usb0", "/mnt/usb1"
@@ -68,8 +69,10 @@ public final class SideWidgetDaemon implements SplitScreenLogTail.Listener, Vehi
     private volatile boolean aaForeground = false;
     private volatile boolean carPlayFull = false;
     private volatile boolean binderCameraActive = false;
+    private volatile String binderCameraSource = "";
     private volatile boolean logRearViewOn = false;
     private volatile long lastLogRearTrueMs = 0L;
+    private volatile long lastLogRearFalseMs = 0L;
     private volatile boolean screenOff = false;
     // Ignition-cycle detection: the car always starts in ECO, but every cache here kept last trip's mode
     private static final long IGNITION_GAP_MS = 30000L;
@@ -188,9 +191,30 @@ public final class SideWidgetDaemon implements SplitScreenLogTail.Listener, Vehi
 
     @Override
     public void onRearViewChanged(boolean active) {
+        long now = SystemClock.elapsedRealtime();
         logRearViewOn = active;
         if (active) {
-            lastLogRearTrueMs = SystemClock.elapsedRealtime();
+            lastLogRearTrueMs = now;
+        } else {
+            lastLogRearFalseMs = now;
+            if ("rev".equals(binderCameraSource)) {
+                binderCameraActive = false;
+                binderCameraSource = "";
+            }
+            // Schedule a 500ms post-camera-exit resync to guarantee recovery after reverse/camera closes
+            clientPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Thread.sleep(500L);
+                    } catch (InterruptedException ignored) {
+                        return;
+                    }
+                    if (!running) return;
+                    wakePoller();
+                    evaluateAndDispatchState(true);
+                }
+            });
         }
         System.out.println("[SideWidgetDaemon] rear view (log) -> " + active);
         evaluateAndDispatchState(true);
@@ -235,6 +259,13 @@ public final class SideWidgetDaemon implements SplitScreenLogTail.Listener, Vehi
         return binderCameraActive || logRearViewOn;
     }
 
+    private String effectiveCameraSource() {
+        if (binderCameraActive && binderCameraSource != null && !binderCameraSource.isEmpty()) {
+            return logRearViewOn ? (binderCameraSource + "+log") : binderCameraSource;
+        }
+        return logRearViewOn ? "log" : "none";
+    }
+
     private void startDisplayStateWatcher() {
         Thread t = new Thread(new Runnable() {
             @Override
@@ -246,10 +277,13 @@ public final class SideWidgetDaemon implements SplitScreenLogTail.Listener, Vehi
                         long now = SystemClock.elapsedRealtime();
                         boolean resumed = now - lastTick > IGNITION_GAP_MS; // head unit slept (STR)
                         lastTick = now;
-                        VehicleBridge.DisplayState st = bridge.readDisplayState(carPlayFull);
+                        boolean rearJustCleared = lastLogRearFalseMs > lastLogRearTrueMs
+                                && (now - lastLogRearFalseMs) < REAR_CLEAR_GRACE_MS;
+                        VehicleBridge.DisplayState st = bridge.readDisplayState(carPlayFull, rearJustCleared);
                         fgPackage = st.fgPackage;
                         aaForeground = st.aaForeground;
                         binderCameraActive = st.cameraActive;
+                        binderCameraSource = st.cameraSource;
                         if (st.screenOff && offSince == 0L) offSince = now;
                         if (!st.screenOff && offSince != 0L) {
                             if (now - offSince >= IGNITION_SCREEN_OFF_MS) resumed = true;
@@ -525,6 +559,13 @@ public final class SideWidgetDaemon implements SplitScreenLogTail.Listener, Vehi
         mergedValues.clear();
         mergedValues.putAll(extValues);
         mergedValues.putAll(fastValues);
+        String btArt = logTail.currentBtArtPath();
+        if (btArt != null && !btArt.isEmpty()) {
+            mergedValues.put("bt.art", btArt);
+        } else {
+            mergedValues.remove("bt.art");
+        }
+        mergedValues.put("diag.camera_src", effectiveCameraSource());
         long nowPin = SystemClock.elapsedRealtime();
         for (java.util.Iterator<Map.Entry<String, String>> it = pinValues.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<String, String> e = it.next();
@@ -732,6 +773,13 @@ public final class SideWidgetDaemon implements SplitScreenLogTail.Listener, Vehi
                 }
                 resp.put("ok", true);
                 resp.put("values", vals);
+                return resp;
+            }
+            if (line.startsWith(SideWidgetProtocol.REQ_COPY_ART_PREFIX)) {
+                String srcPath = line.substring(SideWidgetProtocol.REQ_COPY_ART_PREFIX.length()).trim();
+                String copied = SplitScreenLogTail.copyArtFileToTmp(srcPath, "side-launcher-art", null);
+                resp.put("ok", copied != null);
+                resp.put("message", copied != null ? copied : "copy failed");
                 return resp;
             }
             if (line.startsWith("CMD|")) {

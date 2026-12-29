@@ -11,7 +11,7 @@ ANDROID_JAR="${ANDROID_JAR:-$SDK/platforms/android-34/android.jar}"
 D8="$BT/lib/d8.jar"
 APKSIGNER="$BT/lib/apksigner.jar"
 
-VERSION="0.9.1"
+VERSION="0.9.5.1"
 PKG_ID="digilog.side-launcher"
 APP_PKG="com.digilog.sidelauncher"
 
@@ -32,7 +32,7 @@ echo "ok  version=$VERSION versionCode=$vc"
 
 # Enforce zero vehicle-specific legacy strings in source
 LEFT="$(grep -rIin 'm''q4' --exclude-dir=build --exclude-dir=dist --exclude-dir=keys --exclude-dir=.git . \
-  | grep -v "scripts/build_linux.sh" | grep -v "scripts/build.ps1" | grep -vF '!hmgapi.mq4-side-widget' || true)"
+  | grep -v "scripts/build_linux.sh" | grep -v "scripts/build.ps1" || true)"
 [ -z "$LEFT" ] || { echo "Forbidden legacy string found:"; echo "$LEFT"; exit 1; }
 echo "ok  clean naming check passed (0 hits)"
 
@@ -139,6 +139,7 @@ t = open(sys.argv[1], encoding="utf-8").read().replace("@VERSION@", sys.argv[3])
 t = t.replace("\r\n", "\n").replace("\r", "\n")
 open(sys.argv[2], "w", encoding="utf-8", newline="").write(t)
 EOF
+cp nemesis/icon.png "$NS/icon.png"
 lfcopy nemesis/settings.json "$NS/settings.json"
 lfcopy nemesis/bin/run-svc.sh "$NS/bin/run-svc.sh"
 lfcopy nemesis/bin/open.sh "$NS/bin/open.sh"
